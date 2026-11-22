@@ -8,14 +8,15 @@
 // of the phase that grants ownership:
 //   Idle      — poll may queue
 //   Queued    — worker may parse, read, or write the file
-//   NeedMain  — poll may commit or load the live table
+//   NeedMain  — poll may commit the live table or apply timing on the scan core
 //   Resume    — worker may roll the file back or build the response
 //   Done      — poll may take the response and return to Idle
 // A missing worker never queues. Heavy work does not fall back onto the scan.
 
 enum class ConfigJobPhase : uint8_t { Idle = 0, Queued = 1, NeedMain = 2, Resume = 3, Done = 4 };
 
-// TimingPost and TimingReset finish on the worker. They do not enter NeedMain.
+// Post, Reset, TimingPost, and TimingReset enter NeedMain so live state only
+// changes on the scan core.
 enum class ConfigJobKind : uint8_t {
   None = 0,
   Get = 1,
@@ -53,7 +54,7 @@ ConfigJobAction config_job_worker_action(ConfigJobView job);
 // Queued (GET, or a POST/reset that failed before the live table) or Resume → Done.
 bool config_job_finish(ConfigJobView *job);
 
-// Queued POST or reset, after the file transaction, → NeedMain.
+// Queued POST, reset, timing POST, or timing reset, after storage work, → NeedMain.
 bool config_job_need_main(ConfigJobView *job);
 
 // NeedMain → Resume. ok is the live-table commit or factory load.

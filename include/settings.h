@@ -34,8 +34,8 @@ static_assert(kChordBounceMs <= kChordReleaseGuardMs,
 // Gap after one HID report before the next report in a recipe may go out.
 // Raise this when the host merges a repeated letter such as "nn" into one key.
 static constexpr uint8_t kChordTapGapMs = 12;
-// Stored on a modifier press that has no gap of its own. The HID queue
-// substitutes kChordTapGapMs when it sees this.
+// Stored on a modifier press that has no gap of its own (sent immediately
+// before the main key). Plain Write strokes substitute kChordTapGapMs if 0.
 static constexpr uint8_t kChordGapNone = 0;
 // Rows with ChordRule::repeat: first tap after the peak stops growing, then
 // repeat. The delay is measured from the same moment as the settle. One poll

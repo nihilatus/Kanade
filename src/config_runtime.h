@@ -11,6 +11,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include "chord_timing.h"
 #include "config_http.h"
 #include "config_job.h"
 #include "config_route.h"
@@ -53,6 +54,7 @@ extern int g_job_code;
 extern char *g_job_resp;
 extern bool g_job_main_ok;
 extern unsigned g_job_count;
+extern ChordTiming g_job_timing;
 extern TaskHandle_t g_worker;
 extern bool g_drop_result;
 

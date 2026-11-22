@@ -11,6 +11,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_random.h>
+#include <esp_rom_sys.h>
 
 #include "config_http.h"
 #include "console_log.h"
@@ -38,6 +39,8 @@ static const char kApiToken[] = WIFI_API_TOKEN;
 static constexpr char kApiTokenNs[] = "jis";
 static constexpr char kApiTokenKey[] = "apitoken";
 static constexpr size_t kApiTokenRandomBytes = 16;
+// The pull-up has just been enabled. Wait before the level is trusted.
+static constexpr uint32_t kWifiSwitchSettleUs = 100;
 
 static char g_api_token[128];
 static constexpr char kApPlaceholder[] = "replace-with-8-or-more-chars";
@@ -74,6 +77,7 @@ int g_job_code = 500;
 char *g_job_resp = nullptr;
 bool g_job_main_ok = false;
 unsigned g_job_count = 0;
+ChordTiming g_job_timing = {};
 TaskHandle_t g_worker = nullptr;
 bool g_drop_result = false;
 
@@ -218,6 +222,7 @@ void config_server_begin() {
   console_ensure();
   load_api_token();
   pinMode(pin_gpio(PinFn::WifiEnable), INPUT_PULLUP);
+  esp_rom_delay_us(kWifiSwitchSettleUs);
   g_switch_raw = switch_closed_raw();
   g_switch_stable = g_switch_raw;
   g_wifi_boot_closed = g_switch_stable;

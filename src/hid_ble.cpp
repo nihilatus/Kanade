@@ -111,12 +111,13 @@ class ServerCallbacks : public BLEServerCallbacks {
     console_println("BLE connected");
   }
   void onDisconnect(BLEServer *server) override {
-    (void)server;
     g_connected.store(false);
     g_subscribed.store(false);
     clear_inflight();
     g_drop.store(true);
     console_println("BLE disconnected");
+    if (server != nullptr) server->startAdvertising();
+    else BLEDevice::startAdvertising();
   }
 };
 

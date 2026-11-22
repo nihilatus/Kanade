@@ -35,7 +35,10 @@ bool config_job_finish(ConfigJobView *job) {
 
 bool config_job_need_main(ConfigJobView *job) {
   if (job == nullptr || job->phase != ConfigJobPhase::Queued) return false;
-  if (job->kind != ConfigJobKind::Post && job->kind != ConfigJobKind::Reset) return false;
+  if (job->kind != ConfigJobKind::Post && job->kind != ConfigJobKind::Reset &&
+      job->kind != ConfigJobKind::TimingPost && job->kind != ConfigJobKind::TimingReset) {
+    return false;
+  }
   job->phase = ConfigJobPhase::NeedMain;
   return true;
 }

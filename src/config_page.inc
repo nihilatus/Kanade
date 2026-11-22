@@ -296,6 +296,11 @@ function payload() {
   };
 }
 
+function utf8Bytes(text) {
+  if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(text).length;
+  return unescape(encodeURIComponent(text)).length;
+}
+
 function clientError() {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -305,7 +310,7 @@ function clientError() {
         return "第 " + (i + 1) + " 列的同一顆鍵不能又必按又可選";
       }
     }
-    if (row.kana.length > 47) return "第 " + (i + 1) + " 列的假名太長";
+    if (utf8Bytes(row.kana) > 47) return "第 " + (i + 1) + " 列的假名太長";
     if (row.output.length > 63) return "第 " + (i + 1) + " 列的 output 太長";
     for (let c = 0; c < row.output.length; c++) {
       const code = row.output.charCodeAt(c);
@@ -455,12 +460,20 @@ function applyTiming(data) {
     "。連發間隔大於 " + (intervalMin - 1) + "，而且不超過 " + limits.repeat_interval_max + "。";
 }
 
+function readTimingInput(id, label) {
+  const raw = document.getElementById(id).value.trim();
+  if (raw === "") throw new Error("請輸入" + label);
+  const value = Number(raw);
+  if (!Number.isInteger(value)) throw new Error(label + "必須是整數");
+  return value;
+}
+
 function timingPayload() {
   return {
-    debounce_ms: Number(document.getElementById("timing-debounce").value),
-    release_guard_ms: Number(document.getElementById("timing-release").value),
-    repeat_delay_ms: Number(document.getElementById("timing-delay").value),
-    repeat_interval_ms: Number(document.getElementById("timing-interval").value)
+    debounce_ms: readTimingInput("timing-debounce", "去彈跳"),
+    release_guard_ms: readTimingInput("timing-release", "放開保護"),
+    repeat_delay_ms: readTimingInput("timing-delay", "連發延遲"),
+    repeat_interval_ms: readTimingInput("timing-interval", "連發間隔")
   };
 }
 
@@ -503,9 +516,11 @@ timingResetBtn.addEventListener("click", () => withTiming(async () => {
 }));
 
 paintFire();
-load().catch((err) => setStatus(err && err.message ? err.message : "讀不到和弦表", "bad"));
-loadFire().catch((err) => setStatus(err && err.message ? err.message : "讀不到送出模式", "bad"));
-loadTiming().catch((err) => setTimingStatus(err && err.message ? err.message : "讀不到時間參數", "bad"));
+(async () => {
+  try { await load(); } catch (err) { setStatus(err && err.message ? err.message : "讀不到和弦表", "bad"); }
+  try { await loadFire(); } catch (err) { setStatus(err && err.message ? err.message : "讀不到送出模式", "bad"); }
+  try { await loadTiming(); } catch (err) { setTimingStatus(err && err.message ? err.message : "讀不到時間參數", "bad"); }
+})();
 </script>
 </body>
 </html>

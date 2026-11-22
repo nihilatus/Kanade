@@ -123,15 +123,8 @@ static void run_timing_post() {
     remember_error(500, "存檔失敗");
     return;
   }
-  chord_timing_apply(timing);
-  char *json = config_format_timing_json(true);
-  if (json == nullptr) {
-    remember_error(500, "記憶體不足");
-    return;
-  }
-  g_job_resp = json;
-  g_job_code = 200;
-  mark_done();
+  g_job_timing = timing;
+  mark_need_main();
 }
 
 static void run_timing_reset() {
@@ -139,15 +132,7 @@ static void run_timing_reset() {
     remember_error(500, "存檔失敗");
     return;
   }
-  chord_timing_use_factory();
-  char *json = config_format_timing_json(true);
-  if (json == nullptr) {
-    remember_error(500, "記憶體不足");
-    return;
-  }
-  g_job_resp = json;
-  g_job_code = 200;
-  mark_done();
+  mark_need_main();
 }
 
 static void run_queued() {
@@ -223,6 +208,21 @@ static void run_resume() {
     mark_done();
     return;
   }
+  if (g_job_kind == ConfigJobKind::TimingPost || g_job_kind == ConfigJobKind::TimingReset) {
+    if (!g_job_main_ok) {
+      remember_error(500, "失敗");
+      return;
+    }
+    char *json = config_format_timing_json(true);
+    if (json == nullptr) {
+      remember_error(500, "記憶體不足");
+      return;
+    }
+    g_job_resp = json;
+    g_job_code = 200;
+    mark_done();
+    return;
+  }
   if (!g_job_main_ok) {
     remember_error(500, "記憶體不足");
     return;
@@ -272,6 +272,12 @@ static void apply_main(bool wake) {
     else g_job_count = static_cast<unsigned>(chords_count());
   } else if (view.kind == ConfigJobKind::Reset) {
     ok = chords_load_factory();
+  } else if (view.kind == ConfigJobKind::TimingPost) {
+    chord_timing_apply(g_job_timing);
+    ok = true;
+  } else if (view.kind == ConfigJobKind::TimingReset) {
+    chord_timing_use_factory();
+    ok = true;
   }
   if (!config_job_applied(&view, ok)) return;
   publish_job(view);
