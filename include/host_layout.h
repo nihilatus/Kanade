@@ -40,6 +40,14 @@ struct LayoutComboRewrite {
   uint8_t key_out;
 };
 
+// A character whose HID usage does not fit in the 7-bit ascii byte.
+// Bit 7 of that byte is already Shift, so Yen (0x89) and Ro (0x87) live here.
+struct LayoutRawPress {
+  uint8_t ascii;
+  uint8_t usage;
+  bool shift;
+};
+
 struct HostLayout {
   const char *name;
   const uint8_t *ascii;
@@ -47,6 +55,8 @@ struct HostLayout {
   size_t usage_count;
   const LayoutComboRewrite *combos;
   size_t combo_count;
+  const LayoutRawPress *raw;
+  size_t raw_count;
 };
 
 extern const uint8_t kLayoutJisAscii[128];
@@ -62,6 +72,18 @@ struct LayoutFold {
 
 // False present when layout is null, ascii is out of range, or the table entry is 0.
 LayoutFold layout_fold_ascii(const HostLayout *layout, unsigned char ascii);
+
+// One press() byte, resolved the way USBHIDKeyboard::press folds it, plus any
+// LayoutRawPress row. present is false when the layout has no key for it.
+// modifiers are report bits (left shift is 0x02, right alt is 0x40). usage 0
+// with modifiers set is a modifier-only report.
+struct LayoutPress {
+  bool present;
+  uint8_t usage;
+  uint8_t modifiers;
+};
+
+LayoutPress layout_resolve_press(const HostLayout *layout, uint8_t code);
 
 // Copy events, applying usage and combo rewrites. False when layout or
 // out_count is null, or when the rewritten events do not fit in out_cap.

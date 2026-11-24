@@ -16,11 +16,9 @@
 // select that layout. Set the host keyboard type to Kanade's layout.
 // Product presents as a keyboard — not a gamepad.
 //
-// Recipes are queued. hid_keyboard_poll() sends at most one report when it
-// is due, so the key scan in loop() keeps running between keystrokes.
-// A busy USB endpoint leaves that report queued. After the endpoint accepts a
-// report, SendReport can still wait up to its 100 ms timeout. A rejected BLE
-// notify, or a notification still in flight, also leaves that report queued.
+// Recipes are queued. hid_keyboard_poll() submits at most one report when it
+// is due and does not wait for the host to read it. A busy endpoint, a BLE
+// notify still in flight, or a rejected submit leaves that report queued.
 
 // USB or BLE, chosen by the boot-time output switch. Does not start the other
 // transport. False from a failed BLE start leaves the keyboard not ready.
@@ -28,10 +26,14 @@ bool hid_keyboard_begin(OutputMode mode);
 bool hid_keyboard_ready();
 void hid_keyboard_poll();
 
-// Drop queued reports and release every key on the host now. Does not count
-// as a dropped recipe. Call when the AP comes up: hid_keyboard_poll will not
-// run again until the AP is off, so a queued release would arrive late.
+// Drop queued keystrokes and keep one release-all until the stack accepts it.
+// Does not count as a dropped recipe. Call when the AP comes up, the output
+// switch asks for a restart, or the link drops. The recipe is not replayed.
 void hid_keyboard_silence();
+
+// True while that release-all is still queued. loop() keeps polling it while
+// the AP is up or chord input is not armed, and does not scan or send chords.
+bool hid_keyboard_release_pending();
 
 // Type an ASCII/romaji string (a–z, space, punctuation the active layout maps).
 // Each character is its own press report, a gap, then release. Keyboard.write()

@@ -9,26 +9,44 @@
 #include <ArduinoJson.h>
 #include <Network.h>
 #include <WiFi.h>
-#include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 
 #include "chords.h"
 #include "config_route.h"
+#include "mem.h"
 
 #undef write
 #undef read
 #undef send
 #undef recv
 
-static_assert(static_cast<unsigned>(ConfigRouteDrain::Error) == static_cast<unsigned>(After::Error),
-              "drain error shares After::Error");
-static_assert(static_cast<unsigned>(ConfigRouteDrain::Status) == static_cast<unsigned>(After::Status),
-              "drain status shares After::Status");
-static_assert(static_cast<unsigned>(ConfigRouteDrain::Reset) == static_cast<unsigned>(After::Reset),
-              "drain reset shares After::Reset");
-static_assert(static_cast<unsigned>(ConfigRouteDrain::TimingReset) ==
-                  static_cast<unsigned>(After::TimingReset),
-              "drain timing reset shares After::TimingReset");
+enum class Conn : uint8_t { Idle, Header, Body, Drain, Wait, Send };
+
+struct Outgoing {
+  char hdr[512];
+  size_t hdr_len;
+  size_t hdr_sent;
+  const char *body;
+  size_t body_len;
+  size_t body_sent;
+  char *owned;
+};
+
+static Conn g_conn = Conn::Idle;
+static uint32_t g_io_ms = 0;
+static char g_header[kHttpHeaderMax];
+static size_t g_header_len = 0;
+static char *g_body = nullptr;
+static size_t g_body_len = 0;
+static size_t g_body_got = 0;
+static bool g_cors = false;
+static ConfigRouteId g_route = ConfigRouteId::None;
+static ConfigRouteDrain g_drain = ConfigRouteDrain::Error;
+static int g_after_code = 400;
+static const char *g_after_msg = "失敗";
+static size_t g_drain_left = 0;
+static Outgoing g_out = {};
+static bool g_drop_result = false;
 
 static const char kJsonType[] = "application/json; charset=utf-8";
 static const char kFallbackJson[] = "{\"ok\":false,\"error\":\"失敗\"}";
@@ -39,12 +57,6 @@ static WiFiClient g_client;
 static const char kConfigPage[] PROGMEM =
 #include "config_page.inc"
     ;
-
-char *alloc_chars(size_t n) {
-  void *pointer = ps_malloc(n);
-  if (pointer == nullptr) pointer = malloc(n);
-  return static_cast<char *>(pointer);
-}
 
 static const char *status_text(int code) {
   switch (code) {
@@ -68,18 +80,18 @@ char *json_error(const char *msg) {
   doc["ok"] = false;
   doc["error"] = msg != nullptr ? msg : "失敗";
   const size_t need = measureJson(doc) + 1;
-  char *buf = alloc_chars(need);
+  char *buf = static_cast<char *>(mem_alloc(need));
   if (buf == nullptr) return nullptr;
   const size_t wrote = serializeJson(doc, buf, need);
   if (wrote == 0 || wrote >= need) {
-    chords_release(buf);
+    mem_free(buf);
     return nullptr;
   }
   return buf;
 }
 
 static void release_out() {
-  chords_release(g_out.owned);
+  mem_free(g_out.owned);
   g_out.owned = nullptr;
   g_out.body = nullptr;
   g_out.body_len = 0;
@@ -155,7 +167,7 @@ static int nb_read(uint8_t *dst, size_t cap) {
 
 void drop_conn() {
   release_out();
-  chords_release(g_body);
+  mem_free(g_body);
   g_body = nullptr;
   g_client.stop();
   g_conn = Conn::Idle;
@@ -163,9 +175,9 @@ void drop_conn() {
 
 static void complete_drain();
 
-static void arm_drain(After after, int code, const char *msg, bool cors, size_t already,
+static void arm_drain(ConfigRouteDrain drain, int code, const char *msg, bool cors, size_t already,
                       long content_length) {
-  g_after = after;
+  g_drain = drain;
   g_after_code = code;
   g_after_msg = msg != nullptr ? msg : "失敗";
   g_cors = cors;
@@ -184,18 +196,19 @@ static void arm_drain(After after, int code, const char *msg, bool cors, size_t 
   g_io_ms = millis();
 }
 
-static ConfigJobView load_job() {
-  ConfigJobView view;
-  view.phase = static_cast<ConfigJobPhase>(g_job_phase.load(std::memory_order_acquire));
-  view.kind = g_job_kind;
-  view.main_ok = g_job_main_ok;
-  return view;
-}
-
-static void handle_fire(char *body, size_t len) {
-  (void)len;
-  chords_release(body);
-  begin_error(409, "送出模式由開關決定", g_cors);
+static void queue_or_error(ConfigJobKind kind, char *body, size_t len) {
+  switch (config_job_submit(kind, body, len)) {
+    case ConfigJobQueue::Ok:
+      g_conn = Conn::Wait;
+      g_io_ms = millis();
+      return;
+    case ConfigJobQueue::NoWorker:
+      begin_error(503, "設定服務還沒備好", g_cors);
+      return;
+    case ConfigJobQueue::Busy:
+      begin_error(500, "失敗", g_cors);
+      return;
+  }
 }
 
 static void finish_body() {
@@ -203,10 +216,6 @@ static void finish_body() {
   const size_t len = g_body_len;
   g_body = nullptr;
   if (body != nullptr && len <= g_body_len) body[len] = '\0';
-  if (g_route == ConfigRouteId::Fire) {
-    handle_fire(body, len);
-    return;
-  }
   if (g_route == ConfigRouteId::Timing) {
     queue_or_error(ConfigJobKind::TimingPost, body, len);
     return;
@@ -215,20 +224,20 @@ static void finish_body() {
     queue_or_error(ConfigJobKind::Post, body, len);
     return;
   }
-  chords_release(body);
+  mem_free(body);
   begin_error(404, "not found", g_cors);
 }
 
 static void complete_drain() {
-  if (g_after == After::Status) {
+  if (g_drain == ConfigRouteDrain::Status) {
     begin_send(g_after_code, "text/plain; charset=utf-8", "", 0, nullptr, g_cors);
     return;
   }
-  if (g_after == After::Reset) {
+  if (g_drain == ConfigRouteDrain::Reset) {
     queue_or_error(ConfigJobKind::Reset, nullptr, 0);
     return;
   }
-  if (g_after == After::TimingReset) {
+  if (g_drain == ConfigRouteDrain::TimingReset) {
     queue_or_error(ConfigJobKind::TimingReset, nullptr, 0);
     return;
   }
@@ -241,8 +250,7 @@ static void apply_decision(const HttpRequest &req, size_t end, size_t already,
   if (decision.step == ConfigRouteStep::Drain) {
     const size_t got = decision.drain_body ? already : 0;
     const long length = decision.drain_body ? req.content_length : -1;
-    arm_drain(static_cast<After>(decision.drain), decision.code, decision.message, decision.cors, got,
-              length);
+    arm_drain(decision.drain, decision.code, decision.message, decision.cors, got, length);
     return;
   }
   if (decision.step == ConfigRouteStep::SendPage) {
@@ -250,7 +258,7 @@ static void apply_decision(const HttpRequest &req, size_t end, size_t already,
     return;
   }
   if (decision.step == ConfigRouteStep::SendFire) {
-    char *body = alloc_chars(32);
+    char *body = static_cast<char *>(mem_alloc(32));
     if (body == nullptr) {
       begin_error(500, "記憶體不足", g_cors);
       return;
@@ -273,9 +281,13 @@ static void apply_decision(const HttpRequest &req, size_t end, size_t already,
     return;
   }
 
-  g_body = alloc_chars(static_cast<size_t>(req.content_length) + 1);
+  if (decision.step != ConfigRouteStep::ReadChords && decision.step != ConfigRouteStep::ReadTiming) {
+    begin_error(500, "失敗", decision.cors);
+    return;
+  }
+  g_body = static_cast<char *>(mem_alloc(static_cast<size_t>(req.content_length) + 1));
   if (g_body == nullptr) {
-    arm_drain(After::Error, 500, "記憶體不足", g_cors, already, req.content_length);
+    arm_drain(ConfigRouteDrain::Error, 500, "記憶體不足", g_cors, already, req.content_length);
     return;
   }
   g_body_len = static_cast<size_t>(req.content_length);
@@ -294,11 +306,11 @@ static void on_headers(size_t end) {
   HttpRequest req;
   const size_t already = g_header_len - end;
   if (!parse_http_request(g_header, end, &req)) {
-    arm_drain(After::Error, 400, "請求格式不對", false, already, -1);
+    arm_drain(ConfigRouteDrain::Error, 400, "請求格式不對", false, already, -1);
     return;
   }
   if (req.content_length >= 0 && already > static_cast<size_t>(req.content_length)) {
-    arm_drain(After::Error, 400, "請求格式不對", false, 0, -1);
+    arm_drain(ConfigRouteDrain::Error, 400, "請求格式不對", false, 0, -1);
     return;
   }
   g_route = config_route_id(req.path);
@@ -361,7 +373,7 @@ static void pump_send() {
 
 static void read_header() {
   if (g_header_len >= sizeof(g_header)) {
-    arm_drain(After::Error, 431, "請求標頭太大", false, 0, -1);
+    arm_drain(ConfigRouteDrain::Error, 431, "請求標頭太大", false, 0, -1);
     return;
   }
   const int n = nb_read(reinterpret_cast<uint8_t *>(g_header) + g_header_len,
@@ -378,7 +390,9 @@ static void read_header() {
   g_io_ms = millis();
   const size_t end = http_header_end(g_header, g_header_len);
   if (end == 0) {
-    if (g_header_len >= sizeof(g_header)) arm_drain(After::Error, 431, "請求標頭太大", false, 0, -1);
+    if (g_header_len >= sizeof(g_header)) {
+      arm_drain(ConfigRouteDrain::Error, 431, "請求標頭太大", false, 0, -1);
+    }
     return;
   }
   on_headers(end);
@@ -413,7 +427,9 @@ static void make_nonblock(WiFiClient &client) {
 
 static void accept_client() {
   if (g_conn != Conn::Idle) return;
-  if (load_job().phase != ConfigJobPhase::Idle) return;
+  ConfigJobSlot slot;
+  config_job_load(&slot);
+  if (slot.phase != ConfigJobPhase::Idle) return;
   WiFiClient client = g_server.accept();
   if (!client) return;
   make_nonblock(client);
@@ -426,7 +442,9 @@ static void accept_client() {
 void config_conn_listen() { g_server.begin(); }
 
 void config_conn_halt() {
-  const ConfigJobPhase phase = load_job().phase;
+  ConfigJobSlot slot;
+  config_job_load(&slot);
+  const ConfigJobPhase phase = slot.phase;
   g_drop_result = g_conn == Conn::Wait || phase != ConfigJobPhase::Idle;
   if (g_conn != Conn::Wait) drop_conn();
   else g_client.stop();
@@ -437,6 +455,28 @@ void config_conn_abandon_wait() {
   if (g_conn != Conn::Wait) return;
   g_client.stop();
   g_conn = Conn::Idle;
+}
+
+void config_conn_take_done() {
+  ConfigJobSlot slot;
+  config_job_load(&slot);
+  if (slot.phase != ConfigJobPhase::Done) return;
+  char *resp = slot.response;
+  const int code = slot.code;
+  slot.response = nullptr;
+  if (!config_job_release(&slot)) return;
+  config_job_publish(slot);
+  if (g_drop_result || g_conn != Conn::Wait) {
+    mem_free(resp);
+    g_drop_result = false;
+    config_conn_abandon_wait();
+    return;
+  }
+  if (resp == nullptr) {
+    begin_error(code != 0 ? code : 500, "失敗", g_cors);
+    return;
+  }
+  begin_send(code, "application/json; charset=utf-8", resp, strlen(resp), resp, g_cors);
 }
 
 void config_conn_service() {

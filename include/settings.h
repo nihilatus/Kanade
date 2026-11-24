@@ -122,6 +122,11 @@ static_assert(settings_origin_matches_ip(), "kConfigOrigin must be http:// plus 
 // Shared by the Wi-Fi switch and the output switch.
 // Longer than key debounce so a contact bounce does not flap the radio
 // or request an output-mode restart.
+// A key still down this long after boot or after the AP drops is stuck.
+// The other keys arm, and the stuck bits stay out of the chord until each
+// one is seen up.
+static constexpr uint32_t kInputArmTimeoutMs = 1000;
+
 static constexpr uint32_t kSwitchDebounceMs = 50;
 static_assert(kSwitchDebounceMs > kChordDebounceMs,
               "switch debounce must outlast a key bounce");

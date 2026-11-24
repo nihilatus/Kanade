@@ -332,14 +332,29 @@
     <ul id="history"></ul>
   </footer>
 
+  <script src="chord_keys.js"></script>
+  <script src="chord_wasm_layout.js"></script>
   <script>
-    const KEYS = ["LL", "LU", "LR", "LD", "LT0", "LT1", "LT2", "RL", "RU", "RR", "RD", "RT0", "RT1", "RT2"];
     const KEY_BIT = Object.fromEntries(KEYS.map((name, index) => [name, 1 << index]));
     // ChordPhase in include/chord_core.h. The wasm step returns these numbers.
     const PHASE_IDLE = 0;
     const PHASE_HOLDING = 1;
     const PHASE_GUARD = 2;
     const PHASE_DRAINING = 3;
+    const PHASE_SUPPRESS = 4;
+    // Same factory numbers as chord_timing_factory(). The page passes them in.
+    const FACTORY_TIMING = { debounceMs: 8, releaseMs: 10, delayMs: 400, intervalMs: 33 };
+    const BOUNCE_MARGIN_MS = 2;
+    let timing = {
+      debounceMs: FACTORY_TIMING.debounceMs,
+      releaseMs: FACTORY_TIMING.releaseMs,
+      delayMs: FACTORY_TIMING.delayMs,
+      intervalMs: FACTORY_TIMING.intervalMs
+    };
+
+    function bounceMs() {
+      return timing.debounceMs + BOUNCE_MARGIN_MS;
+    }
     const STORAGE_MAP = "chord-practice-keymap";
     const STORAGE_VOICE = "chord-practice-voice";
     const STORAGE_FIRE = "chord-practice-fire";
@@ -401,8 +416,6 @@
     let announcedMask = null;
     let sentDetail = "";
     let wakeTimer = 0;
-    let releaseMs = null;
-    let bounceMs = null;
     let core = null;
     const history = [];
 
@@ -424,8 +437,8 @@
         phase: view.getUint8(off + 1),
         mask0: view.getUint16(off + 2, true),
         mask1: view.getUint16(off + 4, true),
-        peak: view.getUint16(off + 6, true),
-        wakeMs: view.getUint32(off + 8, true)
+        peak: view.getUint16(off + CHORD_WASM.peakOff, true),
+        wakeMs: view.getUint32(off + CHORD_WASM.wakeOff, true)
       };
     }
 
@@ -451,14 +464,12 @@
         step: pickExport(exp, "chord_wasm_step"),
         setMode: pickExport(exp, "chord_wasm_set_mode"),
         find: pickExport(exp, "chord_wasm_find"),
-        releaseMs: pickExport(exp, "chord_wasm_release_ms"),
-        bounceMs: pickExport(exp, "chord_wasm_bounce_ms"),
+        setTiming: pickExport(exp, "chord_wasm_set_timing"),
         ruleCap: pickExport(exp, "chord_wasm_rule_cap"),
         rulesPtr: pickExport(exp, "chord_wasm_rules_ptr")(),
         lastPtr: pickExport(exp, "chord_wasm_last_ptr")()
       };
-      releaseMs = core.releaseMs();
-      bounceMs = core.bounceMs();
+      core.setTiming(timing.debounceMs, timing.releaseMs, timing.delayMs, timing.intervalMs);
       core.reset(fireMode === "first" ? 1 : 0);
     }
 
@@ -566,11 +577,11 @@
       if (next.length > cap) throw new Error("和弦列超過 " + cap);
       const view = new DataView(core.memory.buffer);
       for (let i = 0; i < next.length; i += 1) {
-        const off = core.rulesPtr + i * 8;
+        const off = core.rulesPtr + i * CHORD_WASM.ruleStride;
         view.setUint16(off, next[i].id, true);
         view.setUint16(off + 2, next[i].required, true);
         view.setUint16(off + 4, next[i].optional, true);
-        view.setUint8(off + 6, next[i].repeat ? 1 : 0);
+        view.setUint8(off + CHORD_WASM.repeatOff, next[i].repeat ? 1 : 0);
         view.setUint8(off + 7, 0);
       }
       if (core.setRules(next.length) !== 0) throw new Error("規則寫入失敗");
@@ -605,6 +616,10 @@
     }
 
     function renderStage() {
+      if (phase === PHASE_SUPPRESS) {
+        detailEl.textContent = "送出後確認 · 同組彈回不重送";
+        return;
+      }
       if (phase === PHASE_DRAINING) {
         detailEl.textContent = "收尾中，等全部放開 · 還按著 " + formatMask(downMask);
         return;
@@ -981,11 +996,11 @@
     }
 
     function fireNotice() {
-      if (releaseMs === null || bounceMs === null) return "判讀模組還沒載入";
+      if (!core) return "判讀模組還沒載入";
       if (fireMode === "first") {
         return "高峰後第一顆放開就送出。請同時按下、再放開；尾鍵還沒放完時按下的下一組會被略過。";
       }
-      return "全部放開並停 " + releaseMs + " ms 才送出。只有開頭 " + bounceMs +
+      return "全部放開並停 " + timing.releaseMs + " ms 才送出。只有開頭 " + bounceMs() +
         " ms 內的彈回會接上同一組；再按下一組會先送出上一組。";
     }
 

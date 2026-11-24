@@ -1,4 +1,6 @@
 #include "chords.h"
+#include "chord_store.h"
+#include "mem.h"
 #include "chord_timing.h"
 
 #include <stdio.h>
@@ -37,6 +39,9 @@ static size_t g_live_count = 0;
 static char *g_pool = nullptr;
 static bool g_from_file = false;
 static bool g_fs = false;
+static bool g_save_blocked = false;
+
+bool chords_save_blocked() { return g_save_blocked; }
 
 static ChordRule *g_stage_rules = nullptr;
 static char *g_stage_pool = nullptr;
@@ -82,34 +87,22 @@ static ChordStageStatus set_row_err(char *err, size_t err_len, unsigned row, con
   return g_stage_status;
 }
 
-void chords_release(void *pointer) {
-  if (pointer == nullptr) return;
-  if (esp_ptr_external_ram(pointer)) heap_caps_free(pointer);
-  else free(pointer);
-}
-
-static void *alloc_spiram_first(size_t size) {
-  void *p = ps_malloc(size);
-  if (p == nullptr) p = malloc(size);
-  return p;
-}
-
 static bool ensure_live_bufs() {
   if (g_live == nullptr) {
-    g_live = static_cast<ChordRule *>(alloc_spiram_first(sizeof(ChordRule) * kChordsMaxRows));
+    g_live = static_cast<ChordRule *>(mem_alloc(sizeof(ChordRule) * kChordsMaxRows));
   }
   if (g_pool == nullptr) {
-    g_pool = static_cast<char *>(alloc_spiram_first(kPoolSize));
+    g_pool = static_cast<char *>(mem_alloc(kPoolSize));
   }
   return g_live != nullptr && g_pool != nullptr;
 }
 
 static bool ensure_stage_bufs() {
   if (g_stage_rules == nullptr) {
-    g_stage_rules = static_cast<ChordRule *>(alloc_spiram_first(sizeof(ChordRule) * kChordsMaxRows));
+    g_stage_rules = static_cast<ChordRule *>(mem_alloc(sizeof(ChordRule) * kChordsMaxRows));
   }
   if (g_stage_pool == nullptr) {
-    g_stage_pool = static_cast<char *>(alloc_spiram_first(kPoolSize));
+    g_stage_pool = static_cast<char *>(mem_alloc(kPoolSize));
   }
   return g_stage_rules != nullptr && g_stage_pool != nullptr;
 }
@@ -216,7 +209,8 @@ void chords_apply_fire_switch() {
   const ChordFireMode next = fire_switch_mode();
   if (next == g_engine.mode) return;
   const uint32_t now = millis();
-  fire_dispatch(chord_dispatch_set_mode(&g_engine, &g_repeat, next, now, peak_auto_repeats));
+  fire_dispatch(chord_dispatch_set_mode(&g_engine, &g_repeat, next, now, peak_auto_repeats,
+                                      chord_timing_current()));
   log_fire_mode();
 }
 
@@ -476,11 +470,11 @@ char *chords_format_json() {
   }
   if (doc.overflowed()) return nullptr;
   const size_t need = measureJson(doc) + 1;
-  char *buf = static_cast<char *>(alloc_spiram_first(need));
+  char *buf = static_cast<char *>(mem_alloc(need));
   if (buf == nullptr) return nullptr;
   const size_t wrote = serializeJson(doc, buf, need);
   if (wrote == 0 || wrote >= need) {
-    chords_release(buf);
+    mem_free(buf);
     return nullptr;
   }
   return buf;
@@ -505,35 +499,24 @@ static void log_loaded() {
 
 // On Ok the JSON is staged. Caller drops the stage on every other result.
 static LoadResult stage_saved(const char *path, char *err, size_t err_len) {
-  File file = LittleFS.open(path, "r");
-  if (!file) {
-    set_err(err, err_len, "could not open saved table");
-    return LoadResult::Rejected;
-  }
-  const size_t n = file.size();
-  if (n == 0 || n > kChordsJsonMax) {
-    file.close();
-    set_err(err, err_len, "saved table rejected (too large)");
-    return LoadResult::Rejected;
-  }
-
-  char *buf = static_cast<char *>(alloc_spiram_first(n + 1));
-  if (buf == nullptr) {
-    file.close();
+  char *buf = nullptr;
+  size_t got = 0;
+  const ChordStoreRead read = chord_store_read(path, &buf, &got);
+  if (read == ChordStoreRead::NoMemory) {
     set_err(err, err_len, "saved table rejected (no memory)");
     return LoadResult::NoMemory;
   }
-  const size_t got = file.read(reinterpret_cast<uint8_t *>(buf), n);
-  file.close();
-  buf[got] = '\0';
-
-  if (got != n) {
-    chords_release(buf);
-    set_err(err, err_len, "saved table rejected");
+  if (read == ChordStoreRead::TooLarge) {
+    set_err(err, err_len, "saved table rejected (too large)");
+    return LoadResult::Rejected;
+  }
+  if (read != ChordStoreRead::Ok) {
+    set_err(err, err_len, read == ChordStoreRead::Missing ? "could not open saved table"
+                                                         : "saved table rejected");
     return LoadResult::Rejected;
   }
   const ChordStageStatus staged = chords_stage_json(buf, got, err, err_len);
-  chords_release(buf);
+  mem_free(buf);
   if (staged == ChordStageStatus::Ok) return LoadResult::Ok;
   if (err[0] == '\0') set_err(err, err_len, "saved table rejected");
   if (staged == ChordStageStatus::NoMemory) return LoadResult::NoMemory;
@@ -545,7 +528,7 @@ static LoadResult stage_saved(const char *path, char *err, size_t err_len) {
 // *halt: stop looking — this file may be the newer copy and could not be judged.
 static bool restore_orphan(const char *path, bool *halt, char *err, size_t err_len) {
   *halt = false;
-  if (!LittleFS.exists(path)) return false;
+  if (!chord_store_exists(path)) return false;
 
   const LoadResult result = stage_saved(path, err, err_len);
   if (result == LoadResult::NoMemory) {
@@ -558,17 +541,17 @@ static bool restore_orphan(const char *path, bool *halt, char *err, size_t err_l
     chords_drop_staged();
     return false;
   }
-  if (!LittleFS.rename(path, kChordsPath)) {
-    chords_drop_staged();
-    *halt = true;
-    log_factory("could not restore saved table");
-    return false;
-  }
+  // Accept the bytes before the live name points at them. A failed commit
+  // leaves the orphan in place and blocks a factory save from replacing it.
   if (!chords_commit_staged()) {
     chords_drop_staged();
+    g_save_blocked = true;
     *halt = true;
     log_factory("no memory for live table");
     return false;
+  }
+  if (!chord_store_adopt(path)) {
+    log_factory("could not restore saved table");
   }
   char line[96];
   snprintf(line, sizeof(line), "chords: restored %s", path);
@@ -585,13 +568,13 @@ static void try_load_saved() {
 
   char err[160];
   err[0] = '\0';
-  if (!LittleFS.exists(kChordsPath)) {
+  if (!chord_store_exists(kChordsPath)) {
     bool halt = false;
     if (restore_orphan(kChordsTmpPath, &halt, err, sizeof(err))) return;
     if (halt) return;
     if (restore_orphan(kChordsBakPath, &halt, err, sizeof(err))) return;
     if (halt) return;
-    const bool saw = LittleFS.exists(kChordsTmpPath) || LittleFS.exists(kChordsBakPath);
+    const bool saw = chord_store_exists(kChordsTmpPath) || chord_store_exists(kChordsBakPath);
     log_factory(saw ? (err[0] != '\0' ? err : "saved table rejected") : "");
     return;
   }
@@ -604,6 +587,7 @@ static void try_load_saved() {
   }
   if (!chords_commit_staged()) {
     chords_drop_staged();
+    g_save_blocked = true;
     log_factory("no memory for live table");
     return;
   }
@@ -634,7 +618,8 @@ void chords_abandon() {
   chord_repeat_reset(&g_repeat);
 }
 
-void chords_poll() {
+void chords_poll(uint16_t mask) {
   const uint32_t now = millis();
-  fire_dispatch(chord_dispatch_step(&g_engine, &g_repeat, buttons_mask(), now, peak_auto_repeats));
+  fire_dispatch(chord_dispatch_step(&g_engine, &g_repeat, mask, now, peak_auto_repeats,
+                                   chord_timing_current()));
 }

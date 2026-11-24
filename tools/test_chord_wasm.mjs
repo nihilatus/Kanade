@@ -44,19 +44,35 @@ function readSend(core) {
     phase: view.getUint8(off + 1),
     mask0: view.getUint16(off + 2, true),
     mask1: view.getUint16(off + 4, true),
-    peak: view.getUint16(off + 6, true),
-    wakeMs: view.getUint32(off + 8, true),
+    peak: view.getUint16(off + peakOff, true),
+    wakeMs: view.getUint32(off + wakeOff, true),
   };
 }
 
+function layoutNumber(source, name) {
+  const match = source.match(new RegExp(name + ":\\s*(\\d+)"));
+  if (!match) fail(`layout missing ${name}`);
+  return Number(match[1]);
+}
+
+const layoutText = await readFile(join(root, "web", "chord_wasm_layout.js"), "utf8");
+const ruleStride = layoutNumber(layoutText, "ruleStride");
+const repeatOff = layoutNumber(layoutText, "repeatOff");
+const wakeOff = layoutNumber(layoutText, "wakeOff");
+const peakOff = layoutNumber(layoutText, "peakOff");
+
 function writeRule(core, index, rule) {
   const view = new DataView(core.memory.buffer);
-  const off = core.rulesPtr + index * 8;
+  const off = core.rulesPtr + index * ruleStride;
   view.setUint16(off, rule.id, true);
   view.setUint16(off + 2, rule.required, true);
   view.setUint16(off + 4, rule.optional, true);
-  view.setUint8(off + 6, rule.repeat ? 1 : 0);
-  view.setUint8(off + 7, 0);
+  view.setUint8(off + repeatOff, rule.repeat ? 1 : 0);
+  view.setUint8(off + repeatOff + 1, 0);
+}
+
+function applyTiming(core, timing) {
+  core.setTiming(timing.debounceMs, timing.releaseMs, timing.delayMs, timing.intervalMs);
 }
 
 function step(core, mask, now) {
@@ -81,17 +97,17 @@ const core = {
   step: pick(exp, "chord_wasm_step"),
   setMode: pick(exp, "chord_wasm_set_mode"),
   find: pick(exp, "chord_wasm_find"),
-  releaseMs: pick(exp, "chord_wasm_release_ms"),
-  bounceMs: pick(exp, "chord_wasm_bounce_ms"),
+  setTiming: pick(exp, "chord_wasm_set_timing"),
   ruleCap: pick(exp, "chord_wasm_rule_cap"),
   rulesPtr: pick(exp, "chord_wasm_rules_ptr")(),
   lastPtr: pick(exp, "chord_wasm_last_ptr")(),
 };
 
-const releaseMs = core.releaseMs();
-const bounceMs = core.bounceMs();
-expect(releaseMs > 0, `release ms ${releaseMs}`);
-expect(bounceMs > 0 && bounceMs <= releaseMs, `bounce ms ${bounceMs}`);
+// Not the factory 10 ms guard. The module must use this struct, not a constant.
+const timing = { debounceMs: 8, releaseMs: 40, delayMs: 400, intervalMs: 33 };
+const releaseMs = timing.releaseMs;
+const bounceMs = timing.debounceMs + 2;
+applyTiming(core, timing);
 expect(core.ruleCap() > 0, `rule cap ${core.ruleCap()}`);
 
 core.reset(0);
@@ -136,5 +152,22 @@ expect(
   send.count === 1 && send.mask0 === ka && send.phase === PHASE_HOLDING && send.peak === a,
   "nested mask after the bounce window sends the previous chord",
 );
+
+// A bit above the 14 keys does not move the engine.
+core.reset(0);
+send = step(core, 0x0001, 0);
+expect(send.phase === PHASE_HOLDING && send.peak === 0x0001, "held before a high bit");
+core.step(0x4000, 5);
+send = readSend(core);
+expect(send.phase === PHASE_HOLDING && send.peak === 0x0001 && send.count === 0, "high bit does not step");
+
+// Replacing the table drops a hold and keeps the send mode.
+core.reset(1);
+step(core, 0x0003, 0);
+expect(core.setRules(2) === 0, "set_rules resets the hold");
+send = step(core, 0x0001, 10);
+expect(send.count === 0 && send.phase === PHASE_HOLDING && send.peak === 0x0001, "fresh hold after new rules");
+send = step(core, 0, 11);
+expect(send.count === 1 && send.mask0 === 0x0001, "first-up mode survived the new table");
 
 console.log("chord wasm smoke ok");

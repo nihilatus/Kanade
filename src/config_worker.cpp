@@ -3,259 +3,256 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <Arduino.h>
-#include <FS.h>
-#include <LittleFS.h>
+#include <atomic>
 
-#undef write
-#undef read
-#undef send
-#undef recv
+#include <Arduino.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "console_log.h"
 
+#include "chord_store.h"
 #include "chord_timing.h"
 #include "chord_timing_store.h"
 #include "chords.h"
-#include "config_files.h"
 #include "config_timing_json.h"
+#include "mem.h"
 
-static bool remove_present(const char *path) {
-  if (!LittleFS.exists(path)) return true;
-  return LittleFS.remove(path);
+struct JobBus {
+  std::atomic<uint8_t> phase;
+  ConfigJobKind kind;
+  bool main_ok;
+  unsigned count;
+  ChordTiming timing;
+  char *body;
+  size_t body_len;
+  int code;
+  char *response;
+};
+
+static JobBus g_job{};
+static TaskHandle_t g_worker = nullptr;
+
+void config_job_load(ConfigJobSlot *out) {
+  if (out == nullptr) return;
+  out->phase = static_cast<ConfigJobPhase>(g_job.phase.load(std::memory_order_acquire));
+  out->kind = g_job.kind;
+  out->main_ok = g_job.main_ok;
+  out->count = g_job.count;
+  out->timing = g_job.timing;
+  out->body = g_job.body;
+  out->body_len = g_job.body_len;
+  out->code = g_job.code;
+  out->response = g_job.response;
 }
 
-static bool lfs_exists(void *, const char *path) { return LittleFS.exists(path); }
-
-static bool lfs_remove(void *, const char *path) { return LittleFS.remove(path); }
-
-static bool lfs_rename(void *, const char *from, const char *to) { return LittleFS.rename(from, to); }
-
-// flush() is fflush plus fsync. close() alone can leave the new bytes in a
-// buffer, and the next step renames the previous chords.json away.
-static bool lfs_write(void *, const char *path, const uint8_t *data, size_t len) {
-  File file = LittleFS.open(path, "w");
-  if (!file) return false;
-  const size_t wrote = file.write(data, len);
-  file.flush();
-  file.close();
-  return wrote == len;
+void config_job_publish(const ConfigJobSlot &slot) {
+  g_job.kind = slot.kind;
+  g_job.main_ok = slot.main_ok;
+  g_job.count = slot.count;
+  g_job.timing = slot.timing;
+  g_job.body = slot.body;
+  g_job.body_len = slot.body_len;
+  g_job.code = slot.code;
+  g_job.response = slot.response;
+  g_job.phase.store(static_cast<uint8_t>(slot.phase), std::memory_order_release);
 }
 
-static ChordFileOps lfs_ops() {
-  return ChordFileOps{nullptr, lfs_exists, lfs_remove, lfs_rename, lfs_write};
+static void mark_done(ConfigJobSlot *slot) {
+  if (!config_job_finish(slot)) return;
+  config_job_publish(*slot);
 }
 
-static bool write_chords_file(const uint8_t *data, size_t len) {
-  const ChordFileOps ops = lfs_ops();
-  return chord_files_replace(&ops, data, len, kChordsPath, kChordsTmpPath, kChordsBakPath);
+static void mark_need_main(ConfigJobSlot *slot) {
+  if (!config_job_need_main(slot)) return;
+  config_job_publish(*slot);
 }
 
-static bool restore_previous_chords() {
-  const ChordFileOps ops = lfs_ops();
-  return chord_files_restore(&ops, kChordsPath, kChordsBakPath);
-}
-
-// kind and main_ok are published before the phase store, and read only after
-// an acquire load of the phase. See config_job.h.
-static ConfigJobView load_job() {
-  ConfigJobView view;
-  view.phase = static_cast<ConfigJobPhase>(g_job_phase.load(std::memory_order_acquire));
-  view.kind = g_job_kind;
-  view.main_ok = g_job_main_ok;
-  return view;
-}
-
-static void publish_job(const ConfigJobView &view) {
-  g_job_kind = view.kind;
-  g_job_main_ok = view.main_ok;
-  g_job_phase.store(static_cast<uint8_t>(view.phase), std::memory_order_release);
-}
-
-static void mark_done() {
-  ConfigJobView view = load_job();
-  if (!config_job_finish(&view)) return;
-  publish_job(view);
-}
-
-static void mark_need_main() {
-  ConfigJobView view = load_job();
-  if (!config_job_need_main(&view)) return;
-  publish_job(view);
-}
-
-static void remember_error(int code, const char *msg) {
-  g_job_code = code;
-  chords_release(g_job_resp);
-  g_job_resp = json_error(msg);
-  mark_done();
+static void remember_error(ConfigJobSlot *slot, int code, const char *msg) {
+  slot->code = code;
+  mem_free(slot->response);
+  slot->response = json_error(msg);
+  mark_done(slot);
 }
 
 char *config_format_timing_json(bool with_ok) {
-  char *buf = alloc_chars(768);
+  char *buf = static_cast<char *>(mem_alloc(768));
   if (buf == nullptr) return nullptr;
   size_t wrote = 0;
   if (!config_timing_format(chord_timing_current(), chord_timing_factory(), chord_timing_limits(), with_ok,
                             buf, 768, &wrote)) {
-    chords_release(buf);
+    mem_free(buf);
     return nullptr;
   }
   return buf;
 }
 
-static void run_timing_post() {
+static void run_timing_post(ConfigJobSlot *slot) {
   char err[120];
   err[0] = '\0';
   ChordTiming timing;
-  if (!config_timing_parse(g_job_body, g_job_len, &timing, err, sizeof(err))) {
-    chords_release(g_job_body);
-    g_job_body = nullptr;
-    remember_error(400, err[0] != '\0' ? err : "JSON 格式不對");
+  if (!config_timing_parse(slot->body, slot->body_len, &timing, err, sizeof(err))) {
+    mem_free(slot->body);
+    slot->body = nullptr;
+    remember_error(slot, 400, err[0] != '\0' ? err : "JSON 格式不對");
     return;
   }
-  chords_release(g_job_body);
-  g_job_body = nullptr;
+  mem_free(slot->body);
+  slot->body = nullptr;
   if (!chord_timing_accept(timing, err, sizeof(err))) {
-    remember_error(400, err[0] != '\0' ? err : "時間參數不對");
+    remember_error(slot, 400, err[0] != '\0' ? err : "時間參數不對");
     return;
   }
   if (!chord_timing_store_save(timing)) {
-    remember_error(500, "存檔失敗");
+    remember_error(slot, 500, "存檔失敗");
     return;
   }
-  g_job_timing = timing;
-  mark_need_main();
+  slot->timing = timing;
+  mark_need_main(slot);
 }
 
-static void run_timing_reset() {
+static void run_timing_reset(ConfigJobSlot *slot) {
   if (!chord_timing_store_clear()) {
-    remember_error(500, "存檔失敗");
+    remember_error(slot, 500, "存檔失敗");
     return;
   }
-  mark_need_main();
+  mark_need_main(slot);
 }
 
-static void run_queued() {
-  if (g_job_kind == ConfigJobKind::Get) {
+static void run_queued(ConfigJobSlot *slot) {
+  if (slot->kind == ConfigJobKind::Get) {
     char *json = chords_format_json();
     if (json == nullptr) {
-      remember_error(500, "記憶體不足");
+      remember_error(slot, 500, "記憶體不足");
       return;
     }
-    g_job_resp = json;
-    g_job_code = 200;
-    mark_done();
+    slot->response = json;
+    slot->code = 200;
+    mark_done(slot);
     return;
   }
 
-  if (g_job_kind == ConfigJobKind::Reset) {
-    if (!chords_fs_ready() || !remove_present(kChordsBakPath) || !remove_present(kChordsTmpPath) ||
-        !remove_present(kChordsPath)) {
-      remember_error(500, chords_fs_ready() ? "存檔失敗" : "檔案系統還沒備好");
+  if (slot->kind == ConfigJobKind::Reset) {
+    if (!chords_fs_ready()) {
+      remember_error(slot, 500, "檔案系統還沒備好");
       return;
     }
-    mark_need_main();
+    // Factory load runs on the scan core first. Files stay until that succeeds.
+    mark_need_main(slot);
     return;
   }
-  remember_error(500, "失敗");
+  remember_error(slot, 500, "失敗");
 }
 
-static void run_post() {
+static void run_post(ConfigJobSlot *slot) {
+  if (chords_save_blocked()) {
+    mem_free(slot->body);
+    slot->body = nullptr;
+    chords_drop_staged();
+    remember_error(slot, 500, "記憶體不足");
+    return;
+  }
   if (!chords_fs_ready()) {
-    chords_release(g_job_body);
-    g_job_body = nullptr;
-    remember_error(500, "檔案系統還沒備好");
+    mem_free(slot->body);
+    slot->body = nullptr;
+    remember_error(slot, 500, "檔案系統還沒備好");
     return;
   }
   char err[160];
   err[0] = '\0';
-  const ChordStageStatus staged = chords_stage_json(g_job_body, g_job_len, err, sizeof(err));
+  const ChordStageStatus staged = chords_stage_json(slot->body, slot->body_len, err, sizeof(err));
   if (staged != ChordStageStatus::Ok) {
     chords_drop_staged();
-    chords_release(g_job_body);
-    g_job_body = nullptr;
-    remember_error(staged == ChordStageStatus::NoMemory ? 500 : 400,
+    mem_free(slot->body);
+    slot->body = nullptr;
+    remember_error(slot, staged == ChordStageStatus::NoMemory ? 500 : 400,
                    err[0] != '\0' ? err : "JSON 格式不對");
     return;
   }
-  const bool wrote = write_chords_file(reinterpret_cast<const uint8_t *>(g_job_body), g_job_len);
-  chords_release(g_job_body);
-  g_job_body = nullptr;
+  const bool wrote = chord_store_replace(reinterpret_cast<const uint8_t *>(slot->body), slot->body_len);
+  mem_free(slot->body);
+  slot->body = nullptr;
   if (!wrote) {
     chords_drop_staged();
-    remember_error(500, "存檔失敗");
+    remember_error(slot, 500, "存檔失敗");
     return;
   }
-  mark_need_main();
+  mark_need_main(slot);
 }
 
-static void run_resume() {
-  if (g_job_kind == ConfigJobKind::Post) {
-    if (!g_job_main_ok) {
-      restore_previous_chords();
-      remember_error(500, "存檔失敗");
+static void run_resume(ConfigJobSlot *slot) {
+  if (slot->kind == ConfigJobKind::Post) {
+    if (!slot->main_ok) {
+      chord_store_restore();
+      remember_error(slot, 500, "存檔失敗");
       return;
     }
-    remove_present(kChordsBakPath);
-    char *buf = alloc_chars(80);
+    chord_store_drop_bak();
+    char *buf = static_cast<char *>(mem_alloc(80));
     if (buf == nullptr) {
-      remember_error(500, "記憶體不足");
+      remember_error(slot, 500, "記憶體不足");
       return;
     }
-    snprintf(buf, 80, "{\"ok\":true,\"source\":\"saved\",\"count\":%u}", g_job_count);
-    g_job_resp = buf;
-    g_job_code = 200;
-    mark_done();
+    snprintf(buf, 80, "{\"ok\":true,\"source\":\"saved\",\"count\":%u}", slot->count);
+    slot->response = buf;
+    slot->code = 200;
+    mark_done(slot);
     return;
   }
-  if (g_job_kind == ConfigJobKind::TimingPost || g_job_kind == ConfigJobKind::TimingReset) {
-    if (!g_job_main_ok) {
-      remember_error(500, "失敗");
+  if (slot->kind == ConfigJobKind::TimingPost || slot->kind == ConfigJobKind::TimingReset) {
+    if (!slot->main_ok) {
+      remember_error(slot, 500, "失敗");
       return;
     }
     char *json = config_format_timing_json(true);
     if (json == nullptr) {
-      remember_error(500, "記憶體不足");
+      remember_error(slot, 500, "記憶體不足");
       return;
     }
-    g_job_resp = json;
-    g_job_code = 200;
-    mark_done();
+    slot->response = json;
+    slot->code = 200;
+    mark_done(slot);
     return;
   }
-  if (!g_job_main_ok) {
-    remember_error(500, "記憶體不足");
+  if (!slot->main_ok) {
+    remember_error(slot, 500, "記憶體不足");
+    return;
+  }
+  if (slot->kind == ConfigJobKind::Reset && !chord_store_erase()) {
+    remember_error(slot, 500, "存檔失敗");
     return;
   }
   char *json = chords_format_json();
   if (json == nullptr) {
-    remember_error(500, "記憶體不足");
+    remember_error(slot, 500, "記憶體不足");
     return;
   }
-  g_job_resp = json;
-  g_job_code = 200;
-  mark_done();
+  slot->response = json;
+  slot->code = 200;
+  mark_done(slot);
 }
 
 static void worker_fn(void *) {
   for (;;) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    switch (config_job_worker_action(load_job())) {
+    ConfigJobSlot slot;
+    config_job_load(&slot);
+    switch (config_job_worker_action(slot)) {
       case ConfigJobAction::RunPost:
-        run_post();
+        run_post(&slot);
         break;
       case ConfigJobAction::RunGet:
       case ConfigJobAction::RunReset:
-        run_queued();
+        run_queued(&slot);
         break;
       case ConfigJobAction::RunTimingPost:
-        run_timing_post();
+        run_timing_post(&slot);
         break;
       case ConfigJobAction::RunTimingReset:
-        run_timing_reset();
+        run_timing_reset(&slot);
         break;
       case ConfigJobAction::RunResume:
-        run_resume();
+        run_resume(&slot);
         break;
       case ConfigJobAction::None:
         break;
@@ -263,81 +260,45 @@ static void worker_fn(void *) {
   }
 }
 
-static void apply_main(bool wake) {
-  ConfigJobView view = load_job();
+void config_job_on_scan() {
+  ConfigJobSlot slot;
+  config_job_load(&slot);
+  if (slot.phase != ConfigJobPhase::NeedMain) return;
   bool ok = false;
-  if (view.kind == ConfigJobKind::Post) {
+  if (slot.kind == ConfigJobKind::Post) {
     ok = chords_commit_staged();
     if (!ok) chords_drop_staged();
-    else g_job_count = static_cast<unsigned>(chords_count());
-  } else if (view.kind == ConfigJobKind::Reset) {
+    else slot.count = static_cast<unsigned>(chords_count());
+  } else if (slot.kind == ConfigJobKind::Reset) {
     ok = chords_load_factory();
-  } else if (view.kind == ConfigJobKind::TimingPost) {
-    chord_timing_apply(g_job_timing);
+  } else if (slot.kind == ConfigJobKind::TimingPost) {
+    chord_timing_apply(slot.timing);
     ok = true;
-  } else if (view.kind == ConfigJobKind::TimingReset) {
+  } else if (slot.kind == ConfigJobKind::TimingReset) {
     chord_timing_use_factory();
     ok = true;
   }
-  if (!config_job_applied(&view, ok)) return;
-  publish_job(view);
-  if (wake && g_worker != nullptr) xTaskNotifyGive(g_worker);
+  if (!config_job_applied(&slot, ok)) return;
+  config_job_publish(slot);
+  if (g_worker != nullptr) xTaskNotifyGive(g_worker);
 }
 
-static ConfigJobQueue queue_job(ConfigJobKind kind, char *body, size_t len) {
-  ConfigJobView view = load_job();
-  const ConfigJobQueue result = config_job_queue(&view, kind, g_worker != nullptr);
+ConfigJobQueue config_job_submit(ConfigJobKind kind, char *body, size_t len) {
+  ConfigJobSlot slot;
+  config_job_load(&slot);
+  const ConfigJobQueue result = config_job_queue(&slot, kind, g_worker != nullptr);
   if (result != ConfigJobQueue::Ok) {
-    chords_release(body);
+    mem_free(body);
     return result;
   }
-  g_job_body = body;
-  g_job_len = len;
-  g_job_resp = nullptr;
-  g_job_code = 500;
-  publish_job(view);
-  g_conn = Conn::Wait;
-  g_io_ms = millis();
+  slot.body = body;
+  slot.body_len = len;
+  slot.response = nullptr;
+  slot.code = 500;
+  slot.count = 0;
+  config_job_publish(slot);
   xTaskNotifyGive(g_worker);
   return ConfigJobQueue::Ok;
-}
-
-void queue_or_error(ConfigJobKind kind, char *body, size_t len) {
-  switch (queue_job(kind, body, len)) {
-    case ConfigJobQueue::Ok:
-      return;
-    case ConfigJobQueue::NoWorker:
-      begin_error(503, "設定服務還沒備好", g_cors);
-      return;
-    case ConfigJobQueue::Busy:
-      begin_error(500, "失敗", g_cors);
-      return;
-  }
-}
-
-void config_worker_service() {
-  const ConfigJobPhase phase = load_job().phase;
-  if (phase == ConfigJobPhase::NeedMain) {
-    apply_main(true);
-    return;
-  }
-  if (phase != ConfigJobPhase::Done) return;
-  char *resp = g_job_resp;
-  g_job_resp = nullptr;
-  const int code = g_job_code;
-  ConfigJobView view = load_job();
-  if (config_job_release(&view)) publish_job(view);
-  if (g_drop_result || g_conn != Conn::Wait) {
-    chords_release(resp);
-    g_drop_result = false;
-    config_conn_abandon_wait();
-    return;
-  }
-  if (resp == nullptr) {
-    begin_error(code != 0 ? code : 500, "失敗", g_cors);
-    return;
-  }
-  begin_send(code, "application/json; charset=utf-8", resp, strlen(resp), resp, g_cors);
 }
 
 void config_worker_start() {

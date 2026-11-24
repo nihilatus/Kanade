@@ -420,35 +420,35 @@ extern "C" void test_release_mode_waits_ten_ms(void) {
   ChordEngine engine;
   chord_engine_reset(&engine);
 
-  ChordStep step = chord_engine_step(&engine, 0, 0);
+  ChordStep step = chord_engine_step(&engine, 0, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, 0x0001, 1000);
+  step = chord_engine_step(&engine, 0x0001, 1000, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(0x0001, engine.peak.mask);
 
   const uint32_t up = 1500;
-  step = chord_engine_step(&engine, 0, up);
+  step = chord_engine_step(&engine, 0, up, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(0x0001, engine.peak.mask);
 
-  step = chord_engine_step(&engine, 0, up + kChordReleaseGuardMs - 1);
+  step = chord_engine_step(&engine, 0, up + kChordReleaseGuardMs - 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, 0, up + kChordReleaseGuardMs);
+  step = chord_engine_step(&engine, 0, up + kChordReleaseGuardMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0001, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT8(0, engine.peak.count);
 
   chord_engine_reset(&engine);
-  chord_engine_step(&engine, 0x0001, 0);
-  chord_engine_step(&engine, 0, 100);
-  step = chord_engine_step(&engine, 0x0005, 105);
+  chord_engine_step(&engine, 0x0001, 0, chord_timing_current());
+  chord_engine_step(&engine, 0, 100, chord_timing_current());
+  step = chord_engine_step(&engine, 0x0005, 105, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(0x0005, engine.peak.mask);
@@ -456,7 +456,7 @@ extern "C" void test_release_mode_waits_ten_ms(void) {
   engine.phase = ChordPhase::ReleaseGuard;
   engine.guard_since = 0;
   chord_peak_clear(&engine.peak);
-  step = chord_engine_step(&engine, 0, 10);
+  step = chord_engine_step(&engine, 0, 10, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
 }
@@ -466,59 +466,74 @@ extern "C" void test_first_up_fires_then_drains(void) {
   chord_engine_reset(&engine);
   engine.mode = ChordFireMode::FirstUp;
 
-  ChordStep step = chord_engine_step(&engine, 0x0001, 0);
+  ChordStep step = chord_engine_step(&engine, 0x0001, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0x0003, 1);
+  step = chord_engine_step(&engine, 0x0003, 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0003, engine.peak.mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, 0x0002, 2);
+  step = chord_engine_step(&engine, 0x0002, 2, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0003, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Draining), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, 0x0007, 3);
+  step = chord_engine_step(&engine, 0x0007, 3, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Draining), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT8(0, engine.peak.count);
 
-  step = chord_engine_step(&engine, 0, 4);
+  step = chord_engine_step(&engine, 0, 4, chord_timing_current());
+  TEST_ASSERT_FALSE(step.fire);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
+
+  // The key that just fired, back inside the window, is not a new chord.
+  step = chord_engine_step(&engine, 0x0001, 5, chord_timing_current());
+  TEST_ASSERT_FALSE(step.fire);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
+  TEST_ASSERT_EQUAL_UINT8(0, engine.peak.count);
+
+  const uint32_t empty = 6;
+  step = chord_engine_step(&engine, 0, empty, chord_timing_current());
+  TEST_ASSERT_FALSE(step.fire);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
+  step = chord_engine_step(&engine, 0, empty + kChordBounceMs, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, 0x0001, 5);
+  step = chord_engine_step(&engine, 0x0001, empty + kChordBounceMs + 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
-  step = chord_engine_step(&engine, 0, 6);
+  step = chord_engine_step(&engine, 0, empty + kChordBounceMs + 2, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0001, step.fire_mask);
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
 }
 
 extern "C" void test_switch_to_first_during_guard_sends(void) {
   ChordEngine engine;
   chord_engine_reset(&engine);
-  chord_engine_step(&engine, 0x0005, 0);
-  chord_engine_step(&engine, 0, 20);
+  chord_engine_step(&engine, 0x0005, 0, chord_timing_current());
+  chord_engine_step(&engine, 0, 20, chord_timing_current());
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
 
-  ChordStep step = chord_engine_set_mode(&engine, ChordFireMode::ReleaseAll);
+  ChordStep step = chord_engine_set_mode(&engine, ChordFireMode::ReleaseAll, 20);
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
 
-  step = chord_engine_set_mode(&engine, ChordFireMode::FirstUp);
+  step = chord_engine_set_mode(&engine, ChordFireMode::FirstUp, 20);
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0005, step.fire_mask);
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordFireMode::FirstUp), static_cast<int>(engine.mode));
 
-  step = chord_engine_step(&engine, 0, 30);
+  step = chord_engine_step(&engine, 0, 30, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
 
   chord_engine_reset(&engine);
-  chord_engine_step(&engine, 0x0001, 0);
-  step = chord_engine_set_mode(&engine, ChordFireMode::FirstUp);
+  chord_engine_step(&engine, 0x0001, 0, chord_timing_current());
+  step = chord_engine_set_mode(&engine, ChordFireMode::FirstUp, 0);
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
 }
@@ -530,57 +545,57 @@ extern "C" void test_both_modes_send_a_chord_once(void) {
   chord_engine_reset(&release);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordFireMode::ReleaseAll), static_cast<int>(release.mode));
 
-  ChordStep step = chord_engine_step(&release, chord, 0);
+  ChordStep step = chord_engine_step(&release, chord, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&release, chord, 8);
+  step = chord_engine_step(&release, chord, 8, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(chord, release.peak.mask);
 
-  step = chord_engine_step(&release, 0, 20);
+  step = chord_engine_step(&release, 0, 20, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&release, 0, 20 + kChordReleaseGuardMs - 1);
+  step = chord_engine_step(&release, 0, 20 + kChordReleaseGuardMs - 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&release, 0, 20 + kChordReleaseGuardMs);
+  step = chord_engine_step(&release, 0, 20 + kChordReleaseGuardMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(chord, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(release.phase));
-  step = chord_engine_step(&release, 0, 40);
+  step = chord_engine_step(&release, 0, 40, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
 
-  step = chord_engine_step(&release, chord, 50);
+  step = chord_engine_step(&release, chord, 50, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&release, 0, 60);
+  step = chord_engine_step(&release, 0, 60, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&release, 0, 60 + kChordReleaseGuardMs);
+  step = chord_engine_step(&release, 0, 60 + kChordReleaseGuardMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(chord, step.fire_mask);
-  step = chord_engine_step(&release, 0, 80);
+  step = chord_engine_step(&release, 0, 80, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
 
   ChordEngine first;
   chord_engine_reset(&first);
   first.mode = ChordFireMode::FirstUp;
 
-  step = chord_engine_step(&first, chord, 0);
+  step = chord_engine_step(&first, chord, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&first, chord, 8);
+  step = chord_engine_step(&first, chord, 8, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&first, 0x0001, 9);
+  step = chord_engine_step(&first, 0x0001, 9, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(chord, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Draining), static_cast<int>(first.phase));
-  step = chord_engine_step(&first, 0x0001, 10);
+  step = chord_engine_step(&first, 0x0001, 10, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&first, 0, 11);
+  step = chord_engine_step(&first, 0, 11, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(first.phase));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(first.phase));
 
-  step = chord_engine_step(&first, 0x0004, 20);
+  step = chord_engine_step(&first, 0x0004, 20, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&first, 0, 21);
+  step = chord_engine_step(&first, 0, 21, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0004, step.fire_mask);
-  step = chord_engine_step(&first, 0, 22);
+  step = chord_engine_step(&first, 0, 22, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
 }
 
@@ -593,28 +608,28 @@ extern "C" void test_bounce_within_debounce_does_not_split(void) {
   chord_engine_reset(&engine);
   const uint16_t chord = 0x0003;
 
-  ChordStep step = chord_engine_step(&engine, chord, 0);
+  ChordStep step = chord_engine_step(&engine, chord, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
 
   const uint32_t up = 1000;
-  step = chord_engine_step(&engine, 0, up);
+  step = chord_engine_step(&engine, 0, up, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, chord, up + kChordDebounceMs);
+  step = chord_engine_step(&engine, chord, up + kChordDebounceMs, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(chord, engine.peak.mask);
 
   const uint32_t up2 = up + kChordDebounceMs + 100;
-  step = chord_engine_step(&engine, 0, up2);
+  step = chord_engine_step(&engine, 0, up2, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs - 1);
+  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs - 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs);
+  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(chord, step.fire_mask);
-  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs + 1);
+  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs + 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
 }
@@ -623,26 +638,26 @@ extern "C" void test_repress_inside_guard_merges(void) {
   ChordEngine engine;
   chord_engine_reset(&engine);
 
-  ChordStep step = chord_engine_step(&engine, 0x0003, 0);
+  ChordStep step = chord_engine_step(&engine, 0x0003, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   const uint32_t up = 100;
-  step = chord_engine_step(&engine, 0, up);
+  step = chord_engine_step(&engine, 0, up, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(0x0003, engine.peak.mask);
 
-  step = chord_engine_step(&engine, 0x0007, up + kChordReleaseGuardMs - 1);
+  step = chord_engine_step(&engine, 0x0007, up + kChordReleaseGuardMs - 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(0x0007, engine.peak.mask);
 
   const uint32_t up2 = up + 50;
-  step = chord_engine_step(&engine, 0, up2);
+  step = chord_engine_step(&engine, 0, up2, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs);
+  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0007, step.fire_mask);
-  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs + 5);
+  step = chord_engine_step(&engine, 0, up2 + kChordReleaseGuardMs + 5, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
 }
 
@@ -656,41 +671,41 @@ extern "C" void test_nested_chord_after_bounce_window_sends_both(void) {
 
   ChordEngine engine;
   chord_engine_reset(&engine);
-  chord_engine_step(&engine, ka, 0);
-  chord_engine_step(&engine, 0, up);
-  ChordStep step = chord_engine_step(&engine, a, up + kChordBounceMs - 1);
+  chord_engine_step(&engine, ka, 0, chord_timing_current());
+  chord_engine_step(&engine, 0, up, chord_timing_current());
+  ChordStep step = chord_engine_step(&engine, a, up + kChordBounceMs - 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(ka, engine.peak.mask);
 
   chord_engine_reset(&engine);
-  chord_engine_step(&engine, ka, 0);
-  chord_engine_step(&engine, 0, up);
-  step = chord_engine_step(&engine, a, up + kChordBounceMs);
+  chord_engine_step(&engine, ka, 0, chord_timing_current());
+  chord_engine_step(&engine, 0, up, chord_timing_current());
+  step = chord_engine_step(&engine, a, up + kChordBounceMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(ka, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(a, engine.peak.mask);
 
   const uint32_t up_a = up + kChordBounceMs + 40;
-  step = chord_engine_step(&engine, 0, up_a);
+  step = chord_engine_step(&engine, 0, up_a, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0, up_a + kChordReleaseGuardMs);
+  step = chord_engine_step(&engine, 0, up_a + kChordReleaseGuardMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(a, step.fire_mask);
 
   chord_engine_reset(&engine);
-  chord_engine_step(&engine, a, 0);
-  chord_engine_step(&engine, 0, up);
-  step = chord_engine_step(&engine, ka, up + kChordBounceMs);
+  chord_engine_step(&engine, a, 0, chord_timing_current());
+  chord_engine_step(&engine, 0, up, chord_timing_current());
+  step = chord_engine_step(&engine, ka, up + kChordBounceMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(a, step.fire_mask);
   TEST_ASSERT_EQUAL_UINT16(ka, engine.peak.mask);
 
   chord_engine_reset(&engine);
-  chord_engine_step(&engine, ka, 0);
-  chord_engine_step(&engine, 0, up);
-  step = chord_engine_step(&engine, a, up + 40);
+  chord_engine_step(&engine, ka, 0, chord_timing_current());
+  chord_engine_step(&engine, 0, up, chord_timing_current());
+  step = chord_engine_step(&engine, a, up + 40, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(ka, step.fire_mask);
   TEST_ASSERT_EQUAL_UINT16(a, engine.peak.mask);
@@ -703,17 +718,17 @@ extern "C" void test_different_chord_inside_guard_sends_both(void) {
   const uint16_t ab = 0x0003;
   const uint16_t c = 0x0004;
 
-  ChordStep step = chord_engine_step(&engine, ab, 0);
+  ChordStep step = chord_engine_step(&engine, ab, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   const uint32_t up = 100;
-  step = chord_engine_step(&engine, 0, up);
+  step = chord_engine_step(&engine, 0, up, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(ab, engine.peak.mask);
   TEST_ASSERT_EQUAL_UINT8(2, engine.peak.count);
 
   const uint32_t press_c = up + kChordReleaseGuardMs - 1;
-  step = chord_engine_step(&engine, c, press_c);
+  step = chord_engine_step(&engine, c, press_c, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(ab, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
@@ -721,17 +736,17 @@ extern "C" void test_different_chord_inside_guard_sends_both(void) {
   TEST_ASSERT_EQUAL_UINT8(1, engine.peak.count);
 
   const uint32_t up_c = press_c + 40;
-  step = chord_engine_step(&engine, 0, up_c);
+  step = chord_engine_step(&engine, 0, up_c, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(c, engine.peak.mask);
-  step = chord_engine_step(&engine, 0, up_c + kChordReleaseGuardMs - 1);
+  step = chord_engine_step(&engine, 0, up_c + kChordReleaseGuardMs - 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0, up_c + kChordReleaseGuardMs);
+  step = chord_engine_step(&engine, 0, up_c + kChordReleaseGuardMs, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(c, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
-  step = chord_engine_step(&engine, 0, up_c + kChordReleaseGuardMs + 1);
+  step = chord_engine_step(&engine, 0, up_c + kChordReleaseGuardMs + 1, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
 }
 
@@ -740,34 +755,34 @@ extern "C" void test_first_up_draining_ignores_presses(void) {
   chord_engine_reset(&engine);
   engine.mode = ChordFireMode::FirstUp;
 
-  ChordStep step = chord_engine_step(&engine, 0x0003, 0);
+  ChordStep step = chord_engine_step(&engine, 0x0003, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0x0002, 1);
+  step = chord_engine_step(&engine, 0x0002, 1, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0003, step.fire_mask);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Draining), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT8(0, engine.peak.count);
 
-  step = chord_engine_step(&engine, 0x0005, 2);
+  step = chord_engine_step(&engine, 0x0005, 2, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Draining), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(0, engine.peak.mask);
 
-  step = chord_engine_step(&engine, 0x0004, 3);
+  step = chord_engine_step(&engine, 0x0004, 3, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Draining), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, 0, 4);
+  step = chord_engine_step(&engine, 0, 4, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Idle), static_cast<int>(engine.phase));
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
 
-  step = chord_engine_step(&engine, 0x0004, 5);
+  step = chord_engine_step(&engine, 0x0004, 5, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0004, engine.peak.mask);
-  step = chord_engine_step(&engine, 0, 6);
+  step = chord_engine_step(&engine, 0, 6, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0004, step.fire_mask);
-  step = chord_engine_step(&engine, 0, 7);
+  step = chord_engine_step(&engine, 0, 7, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
 }
 
@@ -1321,12 +1336,12 @@ struct RepeatLog {
 
 static void repeat_poll(ChordEngine *engine, ChordRepeat *rep, RepeatLog *log, uint16_t keys,
                         uint32_t now, bool (*repeats_at)(uint16_t peak)) {
-  const ChordStep step = chord_engine_step(engine, keys, now);
+  const ChordStep step = chord_engine_step(engine, keys, now, chord_timing_current());
   const bool holding = engine->phase == ChordPhase::Holding;
   const uint16_t peak = holding ? engine->peak.mask : 0;
   const bool repeats = holding && peak != 0 && repeats_at != nullptr && repeats_at(peak);
   const ChordRepeatStep got =
-      chord_repeat_step(rep, engine->phase, peak, repeats, step.fire, step.fire_mask, now);
+      chord_repeat_step(rep, engine->phase, peak, repeats, step.fire, step.fire_mask, now, chord_timing_current());
   TEST_ASSERT_FALSE(got.send && step.fire);
   if (got.send) {
     log->taps++;
@@ -1594,21 +1609,21 @@ extern "C" void test_dispatch_release_wakes_then_sends_once(void) {
   chord_engine_reset(&engine);
   chord_repeat_reset(&rep);
 
-  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 1000, repeats_none);
+  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 1000, repeats_none, chord_timing_current());
   assert_no_send(sent);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
 
   const uint32_t up = 1500;
-  sent = chord_dispatch_step(&engine, &rep, 0, up, repeats_none);
+  sent = chord_dispatch_step(&engine, &rep, 0, up, repeats_none, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT32(up + kChordReleaseGuardMs, sent.wake_ms);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
 
-  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs - 1, repeats_none);
+  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs - 1, repeats_none, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT32(up + kChordReleaseGuardMs, sent.wake_ms);
 
-  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs, repeats_none);
+  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs, repeats_none, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(1, sent.count);
   TEST_ASSERT_EQUAL_UINT16(0x0001, sent.mask0);
   TEST_ASSERT_EQUAL_UINT16(0, sent.mask1);
@@ -1622,28 +1637,28 @@ extern "C" void test_dispatch_repeat_wake_follows_settle_delay_interval(void) {
   chord_engine_reset(&engine);
   chord_repeat_reset(&rep);
 
-  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0);
+  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT32(kChordRepeatSettleMs, sent.wake_ms);
 
-  sent = chord_dispatch_step(&engine, &rep, 0x0001, kChordRepeatSettleMs - 1, repeats_bit0);
+  sent = chord_dispatch_step(&engine, &rep, 0x0001, kChordRepeatSettleMs - 1, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT32(kChordRepeatSettleMs, sent.wake_ms);
 
-  sent = chord_dispatch_step(&engine, &rep, 0x0001, kChordRepeatSettleMs, repeats_bit0);
+  sent = chord_dispatch_step(&engine, &rep, 0x0001, kChordRepeatSettleMs, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(1, sent.count);
   TEST_ASSERT_EQUAL_UINT16(0x0001, sent.mask0);
   TEST_ASSERT_EQUAL_UINT16(0, sent.mask1);
   TEST_ASSERT_EQUAL_UINT32(kChordRepeatDelayMs, sent.wake_ms);
   TEST_ASSERT_NOT_EQUAL(kChordRepeatSettleMs, sent.wake_ms);
 
-  sent = chord_dispatch_step(&engine, &rep, 0x0001, kChordRepeatDelayMs, repeats_bit0);
+  sent = chord_dispatch_step(&engine, &rep, 0x0001, kChordRepeatDelayMs, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(1, sent.count);
   TEST_ASSERT_EQUAL_UINT16(0x0001, sent.mask0);
   const uint32_t after_delay = kChordRepeatDelayMs + kChordRepeatIntervalMs;
   TEST_ASSERT_EQUAL_UINT32(after_delay, sent.wake_ms);
 
-  sent = chord_dispatch_step(&engine, &rep, 0x0001, after_delay, repeats_bit0);
+  sent = chord_dispatch_step(&engine, &rep, 0x0001, after_delay, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(1, sent.count);
   TEST_ASSERT_EQUAL_UINT32(after_delay + kChordRepeatIntervalMs, sent.wake_ms);
 }
@@ -1654,17 +1669,17 @@ extern "C" void test_dispatch_release_after_repeat_is_swallowed(void) {
   chord_engine_reset(&engine);
   chord_repeat_reset(&rep);
 
-  chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0);
-  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 50, repeats_bit0);
+  chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0, chord_timing_current());
+  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 50, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(1, sent.count);
 
   const uint32_t up = 60;
-  sent = chord_dispatch_step(&engine, &rep, 0, up, repeats_bit0);
+  sent = chord_dispatch_step(&engine, &rep, 0, up, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT32(up + kChordReleaseGuardMs, sent.wake_ms);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
 
-  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs, repeats_bit0);
+  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT16(0, sent.mask0);
   TEST_ASSERT_EQUAL_UINT32(0, sent.wake_ms);
@@ -1677,17 +1692,17 @@ extern "C" void test_dispatch_hold_without_repeat_wakes_only_on_release(void) {
   chord_engine_reset(&engine);
   chord_repeat_reset(&rep);
 
-  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_none);
+  ChordDispatch sent = chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_none, chord_timing_current());
   assert_no_send(sent);
-  sent = chord_dispatch_step(&engine, &rep, 0x0001, 1000, repeats_none);
+  sent = chord_dispatch_step(&engine, &rep, 0x0001, 1000, repeats_none, chord_timing_current());
   assert_no_send(sent);
 
   const uint32_t up = 1010;
-  sent = chord_dispatch_step(&engine, &rep, 0, up, repeats_none);
+  sent = chord_dispatch_step(&engine, &rep, 0, up, repeats_none, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT32(up + kChordReleaseGuardMs, sent.wake_ms);
 
-  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs, repeats_none);
+  sent = chord_dispatch_step(&engine, &rep, 0, up + kChordReleaseGuardMs, repeats_none, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(1, sent.count);
   TEST_ASSERT_EQUAL_UINT16(0x0001, sent.mask0);
   TEST_ASSERT_EQUAL_UINT32(0, sent.wake_ms);
@@ -1699,24 +1714,26 @@ extern "C" void test_dispatch_set_mode_swallows_only_after_a_tap(void) {
   chord_engine_reset(&engine);
   chord_repeat_reset(&rep);
 
-  chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0);
-  chord_dispatch_step(&engine, &rep, 0, 20, repeats_bit0);
+  chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0, chord_timing_current());
+  chord_dispatch_step(&engine, &rep, 0, 20, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
   ChordDispatch sent =
-      chord_dispatch_set_mode(&engine, &rep, ChordFireMode::FirstUp, 25, repeats_bit0);
+      chord_dispatch_set_mode(&engine, &rep, ChordFireMode::FirstUp, 25, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(1, sent.count);
   TEST_ASSERT_EQUAL_UINT16(0x0001, sent.mask0);
-  TEST_ASSERT_EQUAL_UINT32(0, sent.wake_ms);
+  TEST_ASSERT_EQUAL_UINT32(25 + kChordBounceMs, sent.wake_ms);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
 
   chord_engine_reset(&engine);
   chord_repeat_reset(&rep);
-  chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0);
-  chord_dispatch_step(&engine, &rep, 0x0001, 50, repeats_bit0);
-  chord_dispatch_step(&engine, &rep, 0, 60, repeats_bit0);
-  sent = chord_dispatch_set_mode(&engine, &rep, ChordFireMode::FirstUp, 65, repeats_bit0);
+  chord_dispatch_step(&engine, &rep, 0x0001, 0, repeats_bit0, chord_timing_current());
+  chord_dispatch_step(&engine, &rep, 0x0001, 50, repeats_bit0, chord_timing_current());
+  chord_dispatch_step(&engine, &rep, 0, 60, repeats_bit0, chord_timing_current());
+  sent = chord_dispatch_set_mode(&engine, &rep, ChordFireMode::FirstUp, 65, repeats_bit0, chord_timing_current());
   TEST_ASSERT_EQUAL_UINT8(0, sent.count);
   TEST_ASSERT_EQUAL_UINT16(0, sent.mask0);
-  TEST_ASSERT_EQUAL_UINT32(0, sent.wake_ms);
+  TEST_ASSERT_EQUAL_UINT32(65 + kChordBounceMs, sent.wake_ms);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Suppress), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordFireMode::FirstUp), static_cast<int>(engine.mode));
 }
 
@@ -1730,15 +1747,15 @@ extern "C" void test_dispatch_null_state_is_untouched(void) {
   engine.peak.count = 1;
   engine.mode = ChordFireMode::ReleaseAll;
 
-  assert_no_send(chord_dispatch_step(nullptr, &rep, 0x0001, 10, repeats_bit0));
+  assert_no_send(chord_dispatch_step(nullptr, &rep, 0x0001, 10, repeats_bit0, chord_timing_current()));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordRepeatPhase::Idle), static_cast<int>(rep.phase));
 
-  assert_no_send(chord_dispatch_step(&engine, nullptr, 0x0001, 10, repeats_bit0));
+  assert_no_send(chord_dispatch_step(&engine, nullptr, 0x0001, 10, repeats_bit0, chord_timing_current()));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
   TEST_ASSERT_EQUAL_UINT16(0x0001, engine.peak.mask);
 
-  assert_no_send(chord_dispatch_set_mode(nullptr, &rep, ChordFireMode::FirstUp, 10, repeats_bit0));
-  assert_no_send(chord_dispatch_set_mode(&engine, nullptr, ChordFireMode::FirstUp, 10, repeats_bit0));
+  assert_no_send(chord_dispatch_set_mode(nullptr, &rep, ChordFireMode::FirstUp, 10, repeats_bit0, chord_timing_current()));
+  assert_no_send(chord_dispatch_set_mode(&engine, nullptr, ChordFireMode::FirstUp, 10, repeats_bit0, chord_timing_current()));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordFireMode::ReleaseAll), static_cast<int>(engine.mode));
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::Holding), static_cast<int>(engine.phase));
 }
@@ -1754,10 +1771,10 @@ extern "C" void test_repeat_switch_to_first_swallows_guard_fire(void) {
   repeat_poll(&engine, &rep, &log, 0, 60, repeats_bit0);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
 
-  const ChordStep step = chord_engine_set_mode(&engine, ChordFireMode::FirstUp);
+  const ChordStep step = chord_engine_set_mode(&engine, ChordFireMode::FirstUp, 65);
   TEST_ASSERT_TRUE(step.fire);
   const ChordRepeatStep got = chord_repeat_step(&rep, engine.phase, 0, false, step.fire,
-                                                step.fire_mask, 65);
+                                                step.fire_mask, 65, chord_timing_current());
   TEST_ASSERT_FALSE(got.send);
   TEST_ASSERT_TRUE(got.swallow_fire);
   TEST_ASSERT_EQUAL_INT(1, log.taps);
@@ -1811,6 +1828,20 @@ extern "C" void test_jis_layout_fold_and_identity(void) {
   assert_fold(']', 0x31, false);
   assert_fold('8', 0x25, false);
   assert_fold('(', 0x25, true);
+  const LayoutPress yen = layout_resolve_press(&kLayoutJis, '\\');
+  TEST_ASSERT_TRUE(yen.present);
+  TEST_ASSERT_EQUAL_UINT8(0x89, yen.usage);
+  TEST_ASSERT_EQUAL_UINT8(0, yen.modifiers);
+  const LayoutPress under = layout_resolve_press(&kLayoutJis, '_');
+  TEST_ASSERT_TRUE(under.present);
+  TEST_ASSERT_EQUAL_UINT8(0x87, under.usage);
+  TEST_ASSERT_EQUAL_UINT8(0x02, under.modifiers);
+  const LayoutPress bar = layout_resolve_press(&kLayoutJis, '|');
+  TEST_ASSERT_TRUE(bar.present);
+  TEST_ASSERT_EQUAL_UINT8(0x89, bar.usage);
+  TEST_ASSERT_EQUAL_UINT8(0x02, bar.modifiers);
+  const LayoutPress missing = layout_resolve_press(&kLayoutJis, 0x7F);
+  TEST_ASSERT_FALSE(missing.present);
   TEST_ASSERT_EQUAL_INT(0, static_cast<int>(kLayoutJis.usage_count));
   TEST_ASSERT_EQUAL_INT(0, static_cast<int>(kLayoutJis.combo_count));
   assert_same_events(&kLayoutJis, "Shift+8");

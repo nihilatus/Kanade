@@ -29,6 +29,31 @@ extern "C" void test_factory_timing_is_accepted(void) {
   TEST_ASSERT_EQUAL_UINT16(kChordTapGapMs * 2 + 1, limits.repeat_interval_min);
 }
 
+extern "C" void test_debounce_zero_is_rejected_and_clamped_on_load(void) {
+  char err[96];
+  err[0] = '\0';
+  ChordTiming timing = chord_timing_factory();
+  timing.debounce_ms = 0;
+  TEST_ASSERT_FALSE(chord_timing_accept(timing, err, sizeof(err)));
+  TEST_ASSERT_NOT_NULL(strstr(err, "1 到"));
+
+  timing.release_guard_ms = 1;
+  chord_timing_clamp_stored(&timing);
+  TEST_ASSERT_EQUAL_UINT16(1, timing.debounce_ms);
+  const uint16_t bounce = static_cast<uint16_t>(1 + chord_timing_limits().bounce_margin_ms);
+  TEST_ASSERT_EQUAL_UINT16(bounce, timing.release_guard_ms);
+  TEST_ASSERT_EQUAL_UINT16(kChordRepeatDelayMs, timing.repeat_delay_ms);
+  err[0] = '\0';
+  TEST_ASSERT_TRUE(chord_timing_accept(timing, err, sizeof(err)));
+
+  ChordTiming kept = chord_timing_factory();
+  kept.debounce_ms = 0;
+  kept.release_guard_ms = 40;
+  chord_timing_clamp_stored(&kept);
+  TEST_ASSERT_EQUAL_UINT16(1, kept.debounce_ms);
+  TEST_ASSERT_EQUAL_UINT16(40, kept.release_guard_ms);
+}
+
 extern "C" void test_debounce_at_switch_window_is_rejected(void) {
   char err[96];
   err[0] = '\0';
@@ -75,15 +100,15 @@ extern "C" void test_longer_release_guard_holds_the_engine(void) {
 
   ChordEngine engine;
   chord_engine_reset(&engine);
-  ChordStep step = chord_engine_step(&engine, 0x0001, 0);
+  ChordStep step = chord_engine_step(&engine, 0x0001, 0, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
-  step = chord_engine_step(&engine, 0, 1000);
-  TEST_ASSERT_FALSE(step.fire);
-  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
-  step = chord_engine_step(&engine, 0, 1039);
+  step = chord_engine_step(&engine, 0, 1000, chord_timing_current());
   TEST_ASSERT_FALSE(step.fire);
   TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
-  step = chord_engine_step(&engine, 0, 1040);
+  step = chord_engine_step(&engine, 0, 1039, chord_timing_current());
+  TEST_ASSERT_FALSE(step.fire);
+  TEST_ASSERT_EQUAL_INT(static_cast<int>(ChordPhase::ReleaseGuard), static_cast<int>(engine.phase));
+  step = chord_engine_step(&engine, 0, 1040, chord_timing_current());
   TEST_ASSERT_TRUE(step.fire);
   TEST_ASSERT_EQUAL_UINT16(0x0001, step.fire_mask);
 
@@ -127,6 +152,7 @@ int main(int argc, char **argv) {
   (void)argv;
   UNITY_BEGIN();
   RUN_TEST(test_factory_timing_is_accepted);
+  RUN_TEST(test_debounce_zero_is_rejected_and_clamped_on_load);
   RUN_TEST(test_debounce_at_switch_window_is_rejected);
   RUN_TEST(test_release_shorter_than_bounce_is_rejected);
   RUN_TEST(test_repeat_delay_at_settle_is_rejected);

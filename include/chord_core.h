@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "chord_timing.h"
 #include "settings.h"
 
 // Pure chord logic: key bits, rule match, peak snapshot, send state machine,
@@ -54,7 +55,7 @@ void chord_peak_clear(ChordPeak *peak);
 void chord_note_snapshot(ChordPeak *peak, uint16_t mask);
 bool chord_peak_broken(const ChordPeak &peak, uint16_t mask);
 
-enum class ChordPhase : uint8_t { Idle = 0, Holding, ReleaseGuard, Draining };
+enum class ChordPhase : uint8_t { Idle = 0, Holding, ReleaseGuard, Draining, Suppress };
 enum class ChordFireMode : uint8_t { ReleaseAll = 0, FirstUp = 1 };
 
 struct ChordEngine {
@@ -62,6 +63,10 @@ struct ChordEngine {
   ChordFireMode mode;
   ChordPeak peak;
   uint32_t guard_since;
+  // Mask just sent by FirstUp. Suppress ignores a subset or superset of it.
+  uint16_t spent;
+  // True while Suppress is counting a continuous empty stretch.
+  bool suppress_empty;
 };
 
 struct ChordStep {
@@ -78,10 +83,12 @@ void chord_engine_reset(ChordEngine *engine);
 // peak stays one chord. Any later mask, including a nested one, sends the
 // waiting peak on this step and starts a new hold. Factory defaults are
 // kChordReleaseGuardMs and kChordBounceMs.
-ChordStep chord_engine_step(ChordEngine *engine, uint16_t mask, uint32_t now_ms);
+ChordStep chord_engine_step(ChordEngine *engine, uint16_t mask, uint32_t now_ms,
+                             const ChordTiming &timing);
 
-// Switching to FirstUp while ReleaseGuard is waiting sends immediately.
-ChordStep chord_engine_set_mode(ChordEngine *engine, ChordFireMode mode);
+// Switching to FirstUp while ReleaseGuard is waiting sends immediately and
+// starts the post-send suppress window at now_ms. The window does not fire.
+ChordStep chord_engine_set_mode(ChordEngine *engine, ChordFireMode mode, uint32_t now_ms);
 
 enum class ChordRepeatPhase : uint8_t { Idle = 0, Watching, Sent, Repeating };
 
@@ -106,7 +113,7 @@ void chord_repeat_reset(ChordRepeat *rep);
 // swallow_fire drops the engine fire when this hold already produced a tap.
 ChordRepeatStep chord_repeat_step(ChordRepeat *rep, ChordPhase phase, uint16_t peak_mask,
                                   bool peak_repeats, bool engine_fired, uint16_t fired_mask,
-                                  uint32_t now_ms);
+                                  uint32_t now_ms, const ChordTiming &timing);
 
 // Masks this poll should send, in order, and the next absolute wake on the
 // caller's uint32 clock. count is 0, 1, or 2. wake_ms is 0 when nothing is
@@ -128,13 +135,15 @@ using ChordPeakRepeats = bool (*)(uint16_t mask);
 // is due; an engine fire that was not swallowed follows it.
 // A null engine or rep returns zeros and changes nothing.
 ChordDispatch chord_dispatch_step(ChordEngine *engine, ChordRepeat *rep, uint16_t mask,
-                                  uint32_t now_ms, ChordPeakRepeats peak_repeats);
+                                  uint32_t now_ms, ChordPeakRepeats peak_repeats,
+                                  const ChordTiming &timing);
 
 // Same send and wake result for a mode change. Switching to FirstUp while
 // ReleaseGuard is waiting can emit the waiting peak, and a repeat that
 // already tapped that hold swallows it.
 ChordDispatch chord_dispatch_set_mode(ChordEngine *engine, ChordRepeat *rep, ChordFireMode mode,
-                                      uint32_t now_ms, ChordPeakRepeats peak_repeats);
+                                      uint32_t now_ms, ChordPeakRepeats peak_repeats,
+                                      const ChordTiming &timing);
 
 enum class ChordKeyKind : uint8_t {
   Char = 0,

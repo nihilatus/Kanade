@@ -12,20 +12,9 @@
 // GPIO number.
 
 enum class PinFn : uint8_t {
-  LL = 0,
-  LU,
-  LR,
-  LD,
-  LT0,
-  LT1,
-  LT2,
-  RL,
-  RU,
-  RR,
-  RD,
-  RT0,
-  RT1,
-  RT2,
+#define CHORD_KEY(name) name,
+#include "chord_keys.inc"
+#undef CHORD_KEY
   WifiEnable,
   OutputMode,
   FireTiming,
@@ -82,8 +71,8 @@ constexpr bool pin_gpios_unique(int index) {
 }
 
 static_assert(kPinRowCount == static_cast<int>(PinFn::Count), "one row per pin function");
-static_assert(static_cast<int>(PinFn::RT2) + 1 == kChordKeyCount,
-              "chord functions occupy 0 .. kChordKeyCount-1");
+static_assert(static_cast<int>(PinFn::WifiEnable) == kChordKeyCount,
+              "chord_keys.inc is the chord prefix of PinFn");
 static_assert(pin_rows_follow_enum(0), "pin map rows follow PinFn order");
 static_assert(pin_gpios_unique(0), "gpio numbers are unique");
 static_assert(!pin_fn_is_chord(PinFn::WifiEnable), "wifi switch is not a chord key");

@@ -4,17 +4,15 @@
 #include <stdio.h>
 #include <string.h>
 
-#include <atomic>
-
 #include <Arduino.h>
 #include <Network.h>
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_random.h>
-#include <esp_rom_sys.h>
 
 #include "config_http.h"
 #include "console_log.h"
+#include "mode_switch_poll.h"
 #include "output_policy.h"
 #include "pin_map.h"
 
@@ -39,47 +37,13 @@ static const char kApiToken[] = WIFI_API_TOKEN;
 static constexpr char kApiTokenNs[] = "jis";
 static constexpr char kApiTokenKey[] = "apitoken";
 static constexpr size_t kApiTokenRandomBytes = 16;
-// The pull-up has just been enabled. Wait before the level is trusted.
-static constexpr uint32_t kWifiSwitchSettleUs = 100;
 
 static char g_api_token[128];
 static constexpr char kApPlaceholder[] = "replace-with-8-or-more-chars";
 
 static bool g_http = false;
-static bool g_switch_raw = false;
-static bool g_switch_stable = false;
-static uint32_t g_switch_change_ms = 0;
 static bool g_start_failed = false;
-static OutputMode g_output_mode = OutputMode::Usb;
-static bool g_wifi_boot_closed = false;
 static bool g_restart = false;
-
-Conn g_conn = Conn::Idle;
-uint32_t g_io_ms = 0;
-char g_header[kHttpHeaderMax];
-size_t g_header_len = 0;
-char *g_body = nullptr;
-size_t g_body_len = 0;
-size_t g_body_got = 0;
-bool g_cors = false;
-ConfigRouteId g_route = ConfigRouteId::None;
-After g_after = After::Error;
-int g_after_code = 400;
-const char *g_after_msg = "失敗";
-size_t g_drain_left = 0;
-Outgoing g_out = {};
-
-std::atomic<uint8_t> g_job_phase{static_cast<uint8_t>(ConfigJobPhase::Idle)};
-ConfigJobKind g_job_kind = ConfigJobKind::None;
-char *g_job_body = nullptr;
-size_t g_job_len = 0;
-int g_job_code = 500;
-char *g_job_resp = nullptr;
-bool g_job_main_ok = false;
-unsigned g_job_count = 0;
-ChordTiming g_job_timing = {};
-TaskHandle_t g_worker = nullptr;
-bool g_drop_result = false;
 
 static void clear_api_token() { g_api_token[0] = '\0'; }
 
@@ -152,21 +116,6 @@ bool config_token_ok(const HttpRequest &req) {
   return token_matches(g_api_token, req.token);
 }
 
-static bool switch_closed_raw() { return digitalRead(pin_gpio(PinFn::WifiEnable)) == LOW; }
-
-static void poll_switch() {
-  const uint32_t now = millis();
-  const bool closed = switch_closed_raw();
-  if (closed != g_switch_raw) {
-    g_switch_raw = closed;
-    g_switch_change_ms = now;
-  }
-  if ((now - g_switch_change_ms) >= kSwitchDebounceMs && g_switch_stable != g_switch_raw) {
-    g_switch_stable = g_switch_raw;
-    if (!g_switch_stable) g_start_failed = false;
-  }
-}
-
 static void start_ap() {
   if (g_http || g_start_failed) return;
   if (!ap_credentials_ok(kApSsid, kApPassword, kApPlaceholder)) {
@@ -212,41 +161,36 @@ static void stop_ap() {
   console_println("AP off");
 }
 
-void config_server_set_output_mode(OutputMode mode) { g_output_mode = mode; }
-
 bool config_server_restart_requested() { return g_restart; }
 
-bool config_server_wifi_closed() { return g_switch_stable; }
+bool config_server_wifi_closed() { return mode_switch_view(ModeSwitch::Wifi).stable; }
 
 void config_server_begin() {
   console_ensure();
   load_api_token();
-  pinMode(pin_gpio(PinFn::WifiEnable), INPUT_PULLUP);
-  esp_rom_delay_us(kWifiSwitchSettleUs);
-  g_switch_raw = switch_closed_raw();
-  g_switch_stable = g_switch_raw;
-  g_wifi_boot_closed = g_switch_stable;
-  g_switch_change_ms = millis();
   config_worker_start();
   char line[48];
   snprintf(line, sizeof(line), "WiFi switch GPIO%d, closed to GND", pin_gpio(PinFn::WifiEnable));
   console_println(line);
-  if (g_switch_stable) start_ap();
+  if (config_server_wifi_closed()) start_ap();
 }
 
-void config_server_poll() {
-  poll_switch();
-  config_worker_service();
-  if (wifi_edge_requests_restart(g_output_mode, g_wifi_boot_closed, g_switch_stable)) {
+void config_server_poll(OutputMode mode) {
+  const bool stable = config_server_wifi_closed();
+  if (!stable) g_start_failed = false;
+  config_job_on_scan();
+  config_conn_take_done();
+  if (wifi_edge_requests_restart(mode, mode_switch_view(ModeSwitch::Wifi).boot, stable)) {
     // Do not start or stop the radio here. The caller restarts, and the next
     // boot either serves the AP or starts BLE.
     g_restart = true;
   } else if (!g_restart) {
-    if (g_switch_stable && !g_http) start_ap();
-    else if (!g_switch_stable && g_http) stop_ap();
+    if (stable && !g_http) start_ap();
+    else if (!stable && g_http) stop_ap();
   }
   if (g_http) config_conn_service();
-  config_worker_service();
+  config_job_on_scan();
+  config_conn_take_done();
 }
 
 bool config_ap_is_up() { return g_http; }

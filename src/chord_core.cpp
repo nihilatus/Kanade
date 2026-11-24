@@ -4,10 +4,14 @@
 
 #include "chord_timing.h"
 
-static const char *const kKeyNames[kChordKeyCount] = {
-    "LL",  "LU",  "LR",  "LD",  "LT0", "LT1", "LT2",
-    "RL",  "RU",  "RR",  "RD",  "RT0", "RT1", "RT2",
+static const char *const kKeyNames[] = {
+#define CHORD_KEY(name) #name,
+#include "chord_keys.inc"
+#undef CHORD_KEY
 };
+
+static_assert(sizeof(kKeyNames) / sizeof(kKeyNames[0]) == kChordKeyCount,
+              "chord_keys.inc matches kChordKeyCount");
 
 const char *chord_key_name(int index) {
   if (index < 0 || index >= kChordKeyCount) return nullptr;
@@ -114,6 +118,22 @@ void chord_engine_reset(ChordEngine *engine) {
   engine->mode = ChordFireMode::ReleaseAll;
   chord_peak_clear(&engine->peak);
   engine->guard_since = 0;
+  engine->spent = 0;
+  engine->suppress_empty = false;
+}
+
+static void begin_suppress(ChordEngine *engine, uint16_t sent, uint32_t now_ms) {
+  engine->spent = sent;
+  engine->phase = ChordPhase::Suppress;
+  engine->guard_since = now_ms;
+  engine->suppress_empty = true;
+}
+
+static bool suppress_same_chord(const ChordEngine *engine, uint16_t mask) {
+  ChordPeak sent{};
+  sent.mask = engine->spent;
+  sent.count = popcount16(engine->spent);
+  return release_guard_same_chord(sent, mask);
 }
 
 static ChordStep take_peak(ChordEngine *engine) {
@@ -131,7 +151,8 @@ static void begin_hold(ChordEngine *engine, uint16_t mask) {
   chord_note_snapshot(&engine->peak, mask);
 }
 
-ChordStep chord_engine_step(ChordEngine *engine, uint16_t mask, uint32_t now_ms) {
+ChordStep chord_engine_step(ChordEngine *engine, uint16_t mask, uint32_t now_ms,
+                             const ChordTiming &timing) {
   ChordStep step{};
   if (engine == nullptr) return step;
 
@@ -144,7 +165,11 @@ ChordStep chord_engine_step(ChordEngine *engine, uint16_t mask, uint32_t now_ms)
       if (engine->mode == ChordFireMode::FirstUp) {
         if (chord_peak_broken(engine->peak, mask)) {
           step = take_peak(engine);
-          engine->phase = mask == 0 ? ChordPhase::Idle : ChordPhase::Draining;
+          if (mask == 0) begin_suppress(engine, step.fire_mask, now_ms);
+          else {
+            engine->spent = step.fire_mask;
+            engine->phase = ChordPhase::Draining;
+          }
         } else {
           chord_note_snapshot(&engine->peak, mask);
         }
@@ -159,33 +184,56 @@ ChordStep chord_engine_step(ChordEngine *engine, uint16_t mask, uint32_t now_ms)
     case ChordPhase::ReleaseGuard:
       if (mask != 0) {
         const uint32_t gap = now_ms - engine->guard_since;
-        if (gap < chord_timing_bounce_ms() && release_guard_same_chord(engine->peak, mask)) {
+        if (gap < chord_timing_bounce_from(timing) && release_guard_same_chord(engine->peak, mask)) {
           engine->phase = ChordPhase::Holding;
           chord_note_snapshot(&engine->peak, mask);
         } else {
           step = take_peak(engine);
           begin_hold(engine, mask);
         }
-      } else if ((now_ms - engine->guard_since) >= chord_timing_current().release_guard_ms) {
+      } else if ((now_ms - engine->guard_since) >= timing.release_guard_ms) {
         engine->phase = ChordPhase::Idle;
         step = take_peak(engine);
       }
       break;
 
     case ChordPhase::Draining:
-      if (mask == 0) engine->phase = ChordPhase::Idle;
+      if (mask == 0) begin_suppress(engine, engine->spent, now_ms);
+      break;
+
+    case ChordPhase::Suppress:
+      if (mask == 0) {
+        if (!engine->suppress_empty) {
+          engine->suppress_empty = true;
+          engine->guard_since = now_ms;
+        }
+        if ((now_ms - engine->guard_since) >= chord_timing_bounce_from(timing)) {
+          engine->phase = ChordPhase::Idle;
+          engine->spent = 0;
+          engine->suppress_empty = false;
+        }
+        break;
+      }
+      // The empty stretch already finished before this sample. This is the
+      // next chord, including a return of the same keys after the window.
+      if (engine->suppress_empty && (now_ms - engine->guard_since) >= chord_timing_bounce_from(timing)) {
+        begin_hold(engine, mask);
+        break;
+      }
+      engine->suppress_empty = false;
+      if (!suppress_same_chord(engine, mask)) begin_hold(engine, mask);
       break;
   }
   return step;
 }
 
-ChordStep chord_engine_set_mode(ChordEngine *engine, ChordFireMode mode) {
+ChordStep chord_engine_set_mode(ChordEngine *engine, ChordFireMode mode, uint32_t now_ms) {
   ChordStep step{};
   if (engine == nullptr) return step;
   if (mode != engine->mode && mode == ChordFireMode::FirstUp &&
       engine->phase == ChordPhase::ReleaseGuard) {
     step = take_peak(engine);
-    engine->phase = ChordPhase::Idle;
+    begin_suppress(engine, step.fire_mask, now_ms);
   }
   engine->mode = mode;
   return step;
@@ -212,7 +260,7 @@ static bool repeat_already_sent(ChordRepeatPhase phase) {
 
 ChordRepeatStep chord_repeat_step(ChordRepeat *rep, ChordPhase phase, uint16_t peak_mask,
                                   bool peak_repeats, bool engine_fired, uint16_t fired_mask,
-                                  uint32_t now_ms) {
+                                  uint32_t now_ms, const ChordTiming &timing) {
   ChordRepeatStep step;
   step.send = false;
   step.mask = 0;
@@ -242,8 +290,8 @@ ChordRepeatStep chord_repeat_step(ChordRepeat *rep, ChordPhase phase, uint16_t p
   if (!peak_repeats) return step;
 
   const uint32_t held_ms = now_ms - rep->since_ms;
-  const uint32_t delay_ms = chord_timing_current().repeat_delay_ms;
-  const uint32_t interval_ms = chord_timing_current().repeat_interval_ms;
+  const uint32_t delay_ms = timing.repeat_delay_ms;
+  const uint32_t interval_ms = timing.repeat_interval_ms;
   if (rep->phase == ChordRepeatPhase::Watching) {
     if (held_ms < kChordRepeatSettleMs) return step;
     step.send = true;
@@ -290,11 +338,13 @@ static uint32_t sooner(uint32_t now_ms, uint32_t wake, uint32_t at) {
 }
 
 static uint32_t dispatch_wake(const ChordEngine &engine, const ChordRepeat &rep, bool peak_repeats,
-                              uint32_t now_ms) {
-  const ChordTiming timing = chord_timing_current();
+                              uint32_t now_ms, const ChordTiming &timing) {
   uint32_t wake = 0;
   if (engine.phase == ChordPhase::ReleaseGuard) {
     wake = sooner(now_ms, wake, engine.guard_since + timing.release_guard_ms);
+  }
+  if (engine.phase == ChordPhase::Suppress && engine.suppress_empty) {
+    wake = sooner(now_ms, wake, engine.guard_since + chord_timing_bounce_from(timing));
   }
   if (engine.phase != ChordPhase::Holding || engine.peak.mask == 0) return wake;
   if (rep.mask != engine.peak.mask || !peak_repeats) return wake;
@@ -316,33 +366,36 @@ static void push_mask(ChordDispatch *out, uint16_t mask) {
 }
 
 static ChordDispatch finish_dispatch(ChordEngine *engine, ChordRepeat *rep, const ChordStep &step,
-                                     uint32_t now_ms, ChordPeakRepeats peak_repeats) {
+                                     uint32_t now_ms, ChordPeakRepeats peak_repeats,
+                                     const ChordTiming &timing) {
   ChordDispatch out{};
   const bool holding = engine->phase == ChordPhase::Holding;
   const uint16_t peak = holding ? engine->peak.mask : 0;
   const bool repeats = holding && peak != 0 && peak_repeats != nullptr && peak_repeats(peak);
-  const ChordRepeatStep got =
-      chord_repeat_step(rep, engine->phase, peak, repeats, step.fire, step.fire_mask, now_ms);
+  const ChordRepeatStep got = chord_repeat_step(rep, engine->phase, peak, repeats, step.fire,
+                                                step.fire_mask, now_ms, timing);
   if (got.send) push_mask(&out, got.mask);
   if (step.fire && !got.swallow_fire) push_mask(&out, step.fire_mask);
-  out.wake_ms = dispatch_wake(*engine, *rep, repeats, now_ms);
+  out.wake_ms = dispatch_wake(*engine, *rep, repeats, now_ms, timing);
   return out;
 }
 
 ChordDispatch chord_dispatch_step(ChordEngine *engine, ChordRepeat *rep, uint16_t mask,
-                                  uint32_t now_ms, ChordPeakRepeats peak_repeats) {
+                                  uint32_t now_ms, ChordPeakRepeats peak_repeats,
+                                  const ChordTiming &timing) {
   ChordDispatch out{};
   if (engine == nullptr || rep == nullptr) return out;
-  const ChordStep step = chord_engine_step(engine, mask, now_ms);
-  return finish_dispatch(engine, rep, step, now_ms, peak_repeats);
+  const ChordStep step = chord_engine_step(engine, mask, now_ms, timing);
+  return finish_dispatch(engine, rep, step, now_ms, peak_repeats, timing);
 }
 
 ChordDispatch chord_dispatch_set_mode(ChordEngine *engine, ChordRepeat *rep, ChordFireMode mode,
-                                      uint32_t now_ms, ChordPeakRepeats peak_repeats) {
+                                      uint32_t now_ms, ChordPeakRepeats peak_repeats,
+                                      const ChordTiming &timing) {
   ChordDispatch out{};
   if (engine == nullptr || rep == nullptr) return out;
-  const ChordStep step = chord_engine_set_mode(engine, mode);
-  return finish_dispatch(engine, rep, step, now_ms, peak_repeats);
+  const ChordStep step = chord_engine_set_mode(engine, mode, now_ms);
+  return finish_dispatch(engine, rep, step, now_ms, peak_repeats, timing);
 }
 
 static bool is_plain_char(unsigned char c) { return c >= 0x21 && c <= 0x7E; }

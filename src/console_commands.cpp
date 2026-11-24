@@ -6,6 +6,7 @@
 #include "buttons.h"
 #include "chord_core.h"
 #include "chords.h"
+#include "config_route.h"
 #include "config_server.h"
 #include "console_log.h"
 #include "fire_switch.h"
@@ -167,7 +168,7 @@ static void poll_cmd_port(CmdPort &port) {
       console_println(line);
       continue;
     }
-    console_println("送出模式由開關決定");
+    console_println(config_fire_locked_message());
   }
 }
 

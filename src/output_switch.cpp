@@ -8,18 +8,13 @@
 #include <Arduino.h>
 
 #include "console_log.h"
+#include "mode_switch_poll.h"
 #include "pin_map.h"
 #include "settings.h"
 
-// The pull-up has just been enabled. Wait before the level is trusted.
-static constexpr uint32_t kOutputSwitchSettleUs = 100;
-
 static bool g_boot_closed = false;
-static bool g_raw = false;
-static bool g_stable = false;
-static uint32_t g_change_ms = 0;
-
-static bool closed_raw() { return digitalRead(pin_gpio(PinFn::OutputMode)) == LOW; }
+// False until the debounced level has matched the latch for one interval.
+static bool g_latch_confirmed = false;
 
 bool output_switch_boot_closed() {
   static bool sampled = false;
@@ -33,7 +28,7 @@ bool output_switch_boot_closed() {
   cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
   cfg.intr_type = GPIO_INTR_DISABLE;
   if (gpio_config(&cfg) == ESP_OK) {
-    esp_rom_delay_us(kOutputSwitchSettleUs);
+    esp_rom_delay_us(kSwitchDebounceMs * 1000);
     closed = gpio_get_level(static_cast<gpio_num_t>(pin)) == 0;
   }
   sampled = true;
@@ -41,11 +36,8 @@ bool output_switch_boot_closed() {
 }
 
 void output_switch_begin() {
-  pinMode(pin_gpio(PinFn::OutputMode), INPUT_PULLUP);
   g_boot_closed = output_switch_boot_closed();
-  g_raw = g_boot_closed;
-  g_stable = g_boot_closed;
-  g_change_ms = millis();
+  g_latch_confirmed = false;
   char line[72];
   snprintf(line, sizeof(line), "Output switch GPIO%d, open is USB, closed to GND is BLE",
            pin_gpio(PinFn::OutputMode));
@@ -55,19 +47,19 @@ void output_switch_begin() {
 
 OutputMode output_switch_mode() { return output_mode_from_closed(g_boot_closed); }
 
-bool output_switch_closed() { return g_stable; }
+bool output_switch_closed() { return mode_switch_view(ModeSwitch::Output).stable; }
 
 void output_switch_poll(uint32_t now_ms) {
-  const bool closed = closed_raw();
-  if (closed != g_raw) {
-    g_raw = closed;
-    g_change_ms = now_ms;
-  }
-  if ((now_ms - g_change_ms) >= kSwitchDebounceMs && g_stable != g_raw) {
-    g_stable = g_raw;
+  const ModeSwitchView view = mode_switch_view(ModeSwitch::Output);
+  if (!g_latch_confirmed && view.stable == g_boot_closed && view.raw == g_boot_closed &&
+      (now_ms - view.change_ms) >= kSwitchDebounceMs) {
+    g_latch_confirmed = true;
   }
 }
 
 bool output_switch_restart_requested() {
-  return output_switch_requests_restart(g_boot_closed, g_stable);
+  const bool stable = mode_switch_view(ModeSwitch::Output).stable;
+  // The latch and the first agreeing debounce are one decision.
+  if (!g_latch_confirmed && stable == g_boot_closed) return false;
+  return output_switch_requests_restart(g_boot_closed, stable);
 }

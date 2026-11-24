@@ -15,6 +15,7 @@
 // should not schedule another step. count is 0, 1, or 2.
 
 #include "chord_core.h"
+#include "chord_timing.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -40,6 +41,7 @@ static_assert(sizeof(ChordWasmRule) == 8, "rule stride");
 static_assert(offsetof(ChordWasmRule, repeat) == 6, "rule repeat");
 static_assert(sizeof(ChordWasmSend) == 12, "send size");
 static_assert(offsetof(ChordWasmSend, mask0) == 2, "send mask0");
+static_assert(offsetof(ChordWasmSend, peak) == 6, "send peak");
 static_assert(offsetof(ChordWasmSend, wake_ms) == 8, "send wake");
 
 static ChordWasmRule g_rules_in[kChordWasmRuleCap];
@@ -47,6 +49,7 @@ static ChordRule g_rules[kChordWasmRuleCap];
 static uint32_t g_rule_count = 0;
 static ChordEngine g_engine;
 static ChordRepeat g_repeat;
+static ChordTiming g_timing = chord_timing_factory();
 static ChordWasmSend g_last;
 static const char kEmpty[] = "";
 
@@ -82,6 +85,7 @@ void chord_wasm_reset(uint32_t mode) {
 
 // Copies the packed rules the page just wrote. -1 leaves the previous table
 // in place. kana and output stay empty: matching and repeat only need the bits.
+// A new table drops a chord that was mid-hold. The send mode stays.
 int chord_wasm_set_rules(uint32_t count) {
   if (count > kChordWasmRuleCap) return -1;
   g_rule_count = count;
@@ -95,26 +99,39 @@ int chord_wasm_set_rules(uint32_t count) {
     row.repeat = g_rules_in[i].repeat != 0;
     row.user_edit = kChordUserEditNo;
   }
+  const ChordFireMode mode = g_engine.mode;
+  chord_engine_reset(&g_engine);
+  g_engine.mode = mode;
+  chord_repeat_reset(&g_repeat);
   return 0;
 }
 
+// The page owns the same four fields the scan core applies. Defaults are
+// chord_timing_factory() until this is called.
+void chord_wasm_set_timing(uint32_t debounce_ms, uint32_t release_guard_ms, uint32_t repeat_delay_ms,
+                           uint32_t repeat_interval_ms) {
+  g_timing.debounce_ms = static_cast<uint16_t>(debounce_ms);
+  g_timing.release_guard_ms = static_cast<uint16_t>(release_guard_ms);
+  g_timing.repeat_delay_ms = static_cast<uint16_t>(repeat_delay_ms);
+  g_timing.repeat_interval_ms = static_cast<uint16_t>(repeat_interval_ms);
+}
+
 void chord_wasm_step(uint32_t mask, uint32_t now_ms) {
+  // Bits above the 14 keys are not a chord. Leave the engine where it is.
+  if ((mask & ~0x3FFFu) != 0) return;
   store_dispatch(chord_dispatch_step(&g_engine, &g_repeat, static_cast<uint16_t>(mask), now_ms,
-                                     peak_auto_repeats));
+                                     peak_auto_repeats, g_timing));
 }
 
 void chord_wasm_set_mode(uint32_t mode, uint32_t now_ms) {
   const ChordFireMode next = mode == 1 ? ChordFireMode::FirstUp : ChordFireMode::ReleaseAll;
-  store_dispatch(chord_dispatch_set_mode(&g_engine, &g_repeat, next, now_ms, peak_auto_repeats));
+  store_dispatch(chord_dispatch_set_mode(&g_engine, &g_repeat, next, now_ms, peak_auto_repeats,
+                                         g_timing));
 }
 
 int chord_wasm_find(uint32_t mask) {
   return chord_find_rule(g_rules, g_rule_count, static_cast<uint16_t>(mask));
 }
-
-uint32_t chord_wasm_release_ms(void) { return kChordReleaseGuardMs; }
-
-uint32_t chord_wasm_bounce_ms(void) { return kChordBounceMs; }
 
 uint32_t chord_wasm_rule_cap(void) { return kChordWasmRuleCap; }
 

@@ -26,7 +26,9 @@
 // required bits, fewer optional bits, smaller id.
 
 void chords_begin();
-void chords_poll();  // call after buttons_poll()
+// mask is the debounced chord bits for this poll, already without any
+// stuck-key baseline. Call after buttons_poll().
+void chords_poll(uint16_t mask);
 
 // Drop the chord in progress and any auto-repeat. The live table and the
 // send timing stay. Call when the AP comes up so a half-held chord is not
@@ -56,6 +58,9 @@ size_t chords_count();
 bool chords_at(size_t index, ChordView *out);
 bool chords_using_saved();
 bool chords_fs_ready();
+// True after boot could not commit a file that is still on disk. POST must
+// not overwrite that file with the factory table this process is serving.
+bool chords_save_blocked();
 
 enum class ChordStageStatus : uint8_t { Ok = 0, Rejected, NoMemory };
 
@@ -72,9 +77,8 @@ bool chords_load_factory();
 
 // {"source":"factory"|"saved","count":N,"chords":[...]}
 // Key masks are arrays of LL..RT2 names. Each chord includes user_edit from
-// the factory row ("no" or "label_output"). Caller frees with chords_release().
+// the factory row ("no" or "label_output"). Caller frees with mem_free().
 // Null if the document cannot be built.
 // POST staging keeps the factory row count and ids. label_output rows may
 // change kana/output only; other fields and locked rows must match factory.
 char *chords_format_json();
-void chords_release(void *pointer);

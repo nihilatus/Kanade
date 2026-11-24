@@ -59,6 +59,7 @@ void chord_timing_store_load() {
                                                    : "時間參數不再合法，改用出廠");
       return;
     }
+    chord_timing_clamp_stored(&timing);
     if (!accept_or_log(timing)) return;
     chord_timing_apply(timing);
     return;
@@ -80,6 +81,7 @@ void chord_timing_store_load() {
   timing.repeat_delay_ms = prefs.getUShort(kDelay, 0);
   timing.repeat_interval_ms = prefs.getUShort(kInterval, 0);
   prefs.end();
+  chord_timing_clamp_stored(&timing);
   if (!accept_or_log(timing)) return;
   chord_timing_apply(timing);
 

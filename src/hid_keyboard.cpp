@@ -97,8 +97,8 @@ static bool take_slot(HidOp op, uint8_t code, uint8_t gap, size_t *added, const 
   return true;
 }
 
-static bool send_event(const HidEvent &event) {
-  if (!hid_keyboard_ready()) return false;
+static HidSend send_event(const HidEvent &event) {
+  if (!hid_keyboard_ready()) return HidSend::Retry;
   switch (event.op) {
     case HidOp::ReleaseAll:
       return hid_link_release_all();
@@ -107,12 +107,11 @@ static bool send_event(const HidEvent &event) {
     case HidOp::PressRaw:
       return hid_link_press_raw(event.code);
   }
-  return false;
+  return HidSend::Retry;
 }
 
-// Peak time spent inside one send, printed every 5 s while keys are going out.
-// Idle polls are not counted. SendReport waits for the host after tud_hid_ready()
-// is already true, so this is the number that shows a stall.
+// Peak time spent inside one submit, printed every 5 s while keys are going out.
+// Idle polls are not counted. The submit does not wait for the host.
 static void note_send_us(uint32_t elapsed_us) {
   static uint32_t max_us = 0;
   static uint32_t window_ms = 0;
@@ -131,42 +130,59 @@ static void note_send_us(uint32_t elapsed_us) {
   max_us = 0;
 }
 
+static bool g_release_only = false;
+
 static void clear_queue() {
   g_head = 0;
   g_count = 0;
   g_hold = false;
   g_next_ms = 0;
+  g_release_only = false;
 }
 
-void hid_keyboard_silence() {
+// Drop every keystroke. One release-all stays at the head until it is Sent.
+static void arm_release() {
   clear_queue();
-  hid_link_release_all();
+  if (!g_begun) return;
+  if (!enqueue(HidOp::ReleaseAll, 0, 0, true)) return;
+  g_release_only = true;
 }
+
+void hid_keyboard_silence() { arm_release(); }
+
+bool hid_keyboard_release_pending() { return g_release_only; }
 
 void hid_keyboard_poll() {
-  // Disconnect dropped the link. Do not send the queued chord after reconnect.
-  if (hid_link_take_drop()) {
-    clear_queue();
-    hid_link_release_all();
+  // Link loss. Do not send the queued chord after the host comes back.
+  if (hid_link_take_drop()) arm_release();
+  const uint32_t now = millis();
+  // Skipped bytes are not reports. Walk them, then submit one report.
+  for (;;) {
+    if (g_count == 0) {
+      g_release_only = false;
+      return;
+    }
+    if (g_hold && static_cast<int32_t>(now - g_next_ms) < 0) return;
+    if (!hid_link_can_send()) return;
+
+    const uint32_t t0 = micros();
+    const HidEvent event = g_queue[g_head];
+    const HidSend result = send_event(event);
+    if (result == HidSend::Retry) return;
+    g_head = (g_head + 1) % kQueueCap;
+    g_count--;
+    if (result == HidSend::Skip) {
+      g_skip_tokens++;
+      console_println("hid skip unmapped");
+      continue;
+    }
+    const uint32_t elapsed = micros() - t0;
+    g_next_ms = now + event.gap_after_ms;
+    g_hold = true;
+    note_send_us(elapsed);
+    if (g_count == 0) g_release_only = false;
     return;
   }
-  if (g_count == 0) return;
-  const uint32_t now = millis();
-  if (g_hold && static_cast<int32_t>(now - g_next_ms) < 0) return;
-  // Endpoint busy, notification still in flight, or not subscribed.
-  // Leave this report queued.
-  if (!hid_link_can_send()) return;
-
-  const uint32_t t0 = micros();
-  const HidEvent event = g_queue[g_head];
-  // Stack did not take the report. Keep it at the head and retry.
-  if (!send_event(event)) return;
-  g_head = (g_head + 1) % kQueueCap;
-  g_count--;
-  const uint32_t elapsed = micros() - t0;
-  g_next_ms = now + event.gap_after_ms;
-  g_hold = true;
-  note_send_us(elapsed);
 }
 
 // Count slots, refuse the batch if it would use the release-all reserve, then

@@ -21,8 +21,17 @@ const uint8_t kLayoutJisAscii[128] = {
     0x1b, 0x1c, 0x1d, 0xb0, 0x00, 0xb1, 0xae, 0x00,  // 0x78  x-z { | } ~ DEL
 };
 
+// Yen is HID usage 0x89 and Ro is 0x87. Both have bit 7 set, so they cannot
+// live in kLayoutJisAscii, where that bit means Shift. On a JIS host, '\' is
+// Yen, '_' is Shift+Ro, and '|' is Shift+Yen.
+static const LayoutRawPress kLayoutJisRaw[] = {
+    {'\\', 0x89, false},
+    {'_', 0x87, true},
+    {'|', 0x89, true},
+};
+
 const HostLayout kLayoutJis = {
-    "jis", kLayoutJisAscii, nullptr, 0, nullptr, 0,
+    "jis", kLayoutJisAscii, nullptr, 0, nullptr, 0, kLayoutJisRaw, 3,
 };
 
 // Copied from Arduino-ESP32 KeyboardLayout_en_US. Bit 7 is Shift (0x80).
@@ -56,8 +65,55 @@ static const LayoutComboRewrite kLayoutUsCombos[] = {
 };
 
 const HostLayout kLayoutUs = {
-    "us", kLayoutUsAscii, nullptr, 0, kLayoutUsCombos, 2,
+    "us", kLayoutUsAscii, nullptr, 0, kLayoutUsCombos, 2, nullptr, 0,
 };
+
+static const LayoutRawPress *find_raw(const HostLayout *layout, uint8_t ascii) {
+  if (layout == nullptr) return nullptr;
+  for (size_t i = 0; i < layout->raw_count; ++i) {
+    if (layout->raw[i].ascii == ascii) return &layout->raw[i];
+  }
+  return nullptr;
+}
+
+LayoutPress layout_resolve_press(const HostLayout *layout, uint8_t code) {
+  LayoutPress out{};
+  // Same split as USBHIDKeyboard::press. 0x88+ is a non-printing usage.
+  // 0x80–0x87 is a modifier bit. Below that is an ASCII layout byte.
+  if (code >= 0x88) {
+    out.present = true;
+    out.usage = static_cast<uint8_t>(code - 0x88);
+    return out;
+  }
+  if (code >= 0x80) {
+    out.present = true;
+    out.modifiers = static_cast<uint8_t>(1u << (code - 0x80));
+    return out;
+  }
+  const LayoutRawPress *raw = find_raw(layout, code);
+  if (raw != nullptr) {
+    out.present = true;
+    out.usage = raw->usage;
+    if (raw->shift) out.modifiers = 0x02;
+    return out;
+  }
+  if (layout == nullptr || layout->ascii == nullptr) return out;
+  uint8_t entry = layout->ascii[code];
+  if (entry == 0) return out;
+  out.present = true;
+  if ((entry & kLayoutShiftBit) != 0) {
+    out.modifiers = static_cast<uint8_t>(out.modifiers | 0x02);
+    entry = static_cast<uint8_t>(entry & static_cast<uint8_t>(~kLayoutShiftBit));
+  }
+  if ((entry & 0x40) != 0) {
+    out.modifiers = static_cast<uint8_t>(out.modifiers | 0x40);
+    entry = static_cast<uint8_t>(entry & static_cast<uint8_t>(~0x40));
+  }
+  // Arduino maps the non-US \| key through this replacement before the report.
+  if (entry == 0x32) entry = 0x64;
+  out.usage = entry;
+  return out;
+}
 
 LayoutFold layout_fold_ascii(const HostLayout *layout, unsigned char ascii) {
   LayoutFold fold{};

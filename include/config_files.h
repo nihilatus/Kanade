@@ -26,3 +26,8 @@ bool chord_files_replace(const ChordFileOps *ops, const uint8_t *data, size_t le
 // Moves bak back to live. With no bak, removes live. False means the previous
 // bytes are still in bak, or live could not be removed.
 bool chord_files_restore(const ChordFileOps *ops, const char *live, const char *bak);
+
+// replace, then commit. A false commit restores the previous live bytes.
+// The live name does not keep bytes the commit rejected when restore works.
+bool chord_files_install(const ChordFileOps *ops, const uint8_t *data, size_t len, const char *live,
+                         const char *tmp, const char *bak, bool (*commit)(void *ctx), void *ctx);

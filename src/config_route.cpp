@@ -4,6 +4,8 @@
 
 #include "settings.h"
 
+const char *config_fire_locked_message() { return "送出模式由開關決定"; }
+
 static bool api_path(const char *path) { return path != nullptr && strncmp(path, "/api/", 5) == 0; }
 
 static bool known_path(const char *path) {
@@ -84,6 +86,11 @@ ConfigRouteDecision decide_config_route(const HttpRequest &req, bool token_ok) {
     return drain(ConfigRouteDrain::TimingReset, 0, nullptr, cors, true);
   }
 
+  if (route == ConfigRouteId::Fire && strcmp(req.method, "POST") == 0) {
+    if (length > kDrainMax) return drain(ConfigRouteDrain::Error, 413, "內容太大", cors, false);
+    return drain(ConfigRouteDrain::Error, 409, config_fire_locked_message(), cors, true);
+  }
+
   if (route == ConfigRouteId::Fire && strcmp(req.method, "GET") == 0) {
     if (length > 0) return drain(ConfigRouteDrain::Error, 400, "請求格式不對", cors, true);
     return go(ConfigRouteStep::SendFire, cors);
@@ -95,22 +102,18 @@ ConfigRouteDecision decide_config_route(const HttpRequest &req, bool token_ok) {
   }
 
   const bool post_chords = route == ConfigRouteId::Chords && strcmp(req.method, "POST") == 0;
-  const bool post_fire = route == ConfigRouteId::Fire && strcmp(req.method, "POST") == 0;
   const bool post_timing = route == ConfigRouteId::Timing && strcmp(req.method, "POST") == 0;
   const bool get_chords = route == ConfigRouteId::Chords && strcmp(req.method, "GET") == 0;
   if (get_chords) {
     if (length > 0) return drain(ConfigRouteDrain::Error, 400, "請求格式不對", cors, true);
     return go(ConfigRouteStep::QueueGet, cors);
   }
-  if (!post_chords && !post_fire && !post_timing) {
+  if (!post_chords && !post_timing) {
     return drain(ConfigRouteDrain::Error, 404, "not found", cors, true);
   }
   if (length == 0) return drain(ConfigRouteDrain::Error, 400, "沒有內容", cors, true);
-  const long cap = post_fire    ? static_cast<long>(kFireBodyMax)
-                   : post_timing ? static_cast<long>(kTimingBodyMax)
-                                 : static_cast<long>(kChordsJsonMax);
+  const long cap = post_timing ? static_cast<long>(kTimingBodyMax) : static_cast<long>(kChordsJsonMax);
   if (length > cap) return drain(ConfigRouteDrain::Error, 413, "內容太大", cors, true);
-  if (post_fire) return go(ConfigRouteStep::ReadFire, cors);
   if (post_timing) return go(ConfigRouteStep::ReadTiming, cors);
   return go(ConfigRouteStep::ReadChords, cors);
 }

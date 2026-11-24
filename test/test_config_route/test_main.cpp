@@ -91,9 +91,8 @@ extern "C" void test_posts_read_a_body(void) {
   const ConfigRouteDecision chords =
       decide_raw("POST /api/chords HTTP/1.1\r\nContent-Length: 2\r\nX-Api-Token: secret\r\n\r\n", true);
   TEST_ASSERT_TRUE(chords.step == ConfigRouteStep::ReadChords);
-  const ConfigRouteDecision fire =
-      decide_raw("POST /api/fire HTTP/1.1\r\nContent-Length: 2\r\nX-Api-Token: secret\r\n\r\n", true);
-  TEST_ASSERT_TRUE(fire.step == ConfigRouteStep::ReadFire);
+  expect_drain("POST /api/fire HTTP/1.1\r\nContent-Length: 2\r\nX-Api-Token: secret\r\n\r\n", true, 409,
+               config_fire_locked_message(), false, true);
   const ConfigRouteDecision timing =
       decide_raw("POST /api/timing HTTP/1.1\r\nContent-Length: 2\r\nX-Api-Token: secret\r\n\r\n", true);
   TEST_ASSERT_TRUE(timing.step == ConfigRouteStep::ReadTiming);

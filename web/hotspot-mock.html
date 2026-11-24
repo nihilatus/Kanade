@@ -96,8 +96,8 @@
   <p id="none" class="hidden">沒有符合的列</p>
   <div id="list"></div>
 </div>
+<script src="chord_keys.js"></script>
 <script>
-const KEYS = ["LL","LU","LR","LD","LT0","LT1","LT2","RL","RU","RR","RD","RT0","RT1","RT2"];
 const SAMPLE = [
   { id: 1, kana: "ん", output: "nn", repeat: false, user_edit: "no", required: ["LT1"], optional: [] },
   { id: 4, kana: "", output: "Up", repeat: true, user_edit: "no", required: ["LT0", "RU"], optional: [] },
@@ -168,7 +168,7 @@ function renderRow(row, index) {
     kana.type = "text";
     kana.dataset.role = "kana";
     kana.value = row.kana;
-    kana.maxLength = 47;
+    kana.maxLength = KANA_MAX;
     kana.placeholder = "顯示字";
     kana.autocomplete = "off";
     kana.spellcheck = false;
@@ -181,10 +181,9 @@ function renderRow(row, index) {
   root.appendChild(title);
 
   const hands = el("div", "hands");
-  [["左", 0, 7], ["右", 7, 14]].forEach((part) => {
+  HANDS.forEach((part) => {
     const hand = el("div", "hand");
-    for (let i = part[1]; i < part[2]; i++) {
-      const name = KEYS[i];
+    part[1].forEach((name) => {
       const box = el("div", "key");
       box.dataset.key = name;
       box.appendChild(el("div", "kname", name));
@@ -201,7 +200,7 @@ function renderRow(row, index) {
       });
       paintKey(box, row, name);
       hand.appendChild(box);
-    }
+    });
     hands.appendChild(hand);
   });
   root.appendChild(hands);

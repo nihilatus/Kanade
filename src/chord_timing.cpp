@@ -54,16 +54,18 @@ ChordTimingLimits chord_timing_limits() {
 
 const ChordTiming &chord_timing_current() { return g_timing; }
 
-uint32_t chord_timing_bounce_ms() {
-  return static_cast<uint32_t>(g_timing.debounce_ms) +
+uint32_t chord_timing_bounce_from(const ChordTiming &timing) {
+  return static_cast<uint32_t>(timing.debounce_ms) +
          (kChordBounceMs - static_cast<uint32_t>(kChordDebounceMs));
 }
 
+uint32_t chord_timing_bounce_ms() { return chord_timing_bounce_from(g_timing); }
+
 bool chord_timing_accept(const ChordTiming &timing, char *err, size_t err_len) {
   const ChordTimingLimits limits = chord_timing_limits();
-  if (timing.debounce_ms > limits.debounce_max) {
+  if (timing.debounce_ms < 1 || timing.debounce_ms > limits.debounce_max) {
     char msg[64];
-    snprintf(msg, sizeof(msg), "去彈跳必須是 0 到 %u", static_cast<unsigned>(limits.debounce_max));
+    snprintf(msg, sizeof(msg), "去彈跳必須是 1 到 %u", static_cast<unsigned>(limits.debounce_max));
     set_err(err, err_len, msg);
     return false;
   }
@@ -101,6 +103,15 @@ bool chord_timing_accept(const ChordTiming &timing, char *err, size_t err_len) {
     return false;
   }
   return true;
+}
+
+void chord_timing_clamp_stored(ChordTiming *timing) {
+  if (timing == nullptr || timing->debounce_ms != 0) return;
+  timing->debounce_ms = 1;
+  const uint32_t bounce = 1u + chord_timing_limits().bounce_margin_ms;
+  if (timing->release_guard_ms < bounce) {
+    timing->release_guard_ms = static_cast<uint16_t>(bounce);
+  }
 }
 
 void chord_timing_apply(const ChordTiming &timing) { g_timing = timing; }

@@ -37,10 +37,17 @@ ChordTimingLimits chord_timing_limits();
 
 // The value the scan and the engine use on the next poll.
 const ChordTiming &chord_timing_current();
+uint32_t chord_timing_bounce_from(const ChordTiming &timing);
 uint32_t chord_timing_bounce_ms();
 
 // False leaves *err set when err_len > 0. Does not change the running value.
+// debounce_ms must be at least 1. Zero would accept a single raw sample as stable.
 bool chord_timing_accept(const ChordTiming &timing, char *err, size_t err_len);
+
+// A stored debounce of 0 becomes 1. If that makes the release guard shorter
+// than the bounce window, the guard is raised to the window. Other fields
+// stay as stored so one old zero does not throw away the rest of the record.
+void chord_timing_clamp_stored(ChordTiming *timing);
 
 // Caller has already accepted the value, or is restoring the factory set.
 void chord_timing_apply(const ChordTiming &timing);

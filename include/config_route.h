@@ -14,9 +14,12 @@ enum class ConfigRouteStep : uint8_t {
   SendTiming,
   QueueGet,
   ReadChords,
-  ReadFire,
   ReadTiming,
 };
+
+// POST /api/fire does not change the send mode. The serial console uses the
+// same sentence.
+const char *config_fire_locked_message();
 
 enum class ConfigRouteDrain : uint8_t { Error = 0, Status, Reset, TimingReset };
 

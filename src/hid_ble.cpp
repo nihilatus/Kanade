@@ -22,12 +22,6 @@
 static uint8_t g_report_map[] = {TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(1))};
 
 static constexpr uint8_t kReportId = 1;
-static constexpr uint8_t kShiftBit = 0x80;
-static constexpr uint8_t kAltGrBit = 0x40;
-static constexpr uint8_t kIsoKey = 0x64;
-static constexpr uint8_t kIsoReplacement = 0x32;
-static constexpr uint8_t kLeftShiftMod = 0x02;
-static constexpr uint8_t kRightAltMod = 0x40;
 static constexpr uint16_t kNotifyBit = 0x0001;
 
 struct KeyReport {
@@ -45,7 +39,15 @@ static std::atomic<bool> g_drop{false};
 static bool g_started = false;
 // Notifications accepted by NimBLE and not yet reported back by NOTIFY_TX.
 // Bluedroid has no transmit-complete event, so this stays zero there.
+// A completion that never arrives is expired so the queued report can be
+// sent again. discard is that expired notify: the next completion eats it
+// and must not retire the report submitted after the expiry. If that
+// completion never shows up, discard itself times out.
+static constexpr uint32_t kInflightTimeoutMs = 100;
 static std::atomic<uint8_t> g_inflight{0};
+static std::atomic<uint8_t> g_discard{0};
+static std::atomic<uint32_t> g_inflight_since{0};
+static std::atomic<uint32_t> g_discard_since{0};
 // Set to the caller around notify(). The synchronous onStatus runs on that
 // task; NOTIFY_TX runs on the NimBLE host task. A plain flag would hide the
 // completion if it arrived before notify() returned.
@@ -63,12 +65,27 @@ static bool notifications_on() {
 #endif
 }
 
-static void clear_inflight() { g_inflight.store(0); }
+static void clear_inflight() {
+  g_inflight.store(0);
+  g_discard.store(0);
+}
 
-static void release_inflight() {
+static void release_one() {
   uint8_t cur = g_inflight.load();
   while (cur > 0 && !g_inflight.compare_exchange_weak(cur, static_cast<uint8_t>(cur - 1))) {
   }
+}
+
+static void note_complete() {
+  uint8_t discard = g_discard.load();
+  if (discard > 0 && g_discard.compare_exchange_strong(discard, static_cast<uint8_t>(discard - 1))) return;
+  release_one();
+}
+
+static void expire_inflight() {
+  if (g_inflight.exchange(0) == 0) return;
+  g_discard.fetch_add(1);
+  g_discard_since.store(millis());
 }
 
 static void note_subscription(bool now) {
@@ -89,8 +106,9 @@ class InputCallbacks : public BLECharacteristicCallbacks {
     }
 #if defined(CONFIG_NIMBLE_ENABLED)
     // Success or failure: the controller is done with this buffer.
+    // A discard count belongs to a notify that already timed out.
     (void)status;
-    release_inflight();
+    note_complete();
 #else
     (void)status;
 #endif
@@ -157,19 +175,30 @@ static bool send_report() {
 #if defined(CONFIG_NIMBLE_ENABLED)
   // Count this attempt before notify(). A completion that arrives inside the
   // call must not be stranded after a later increment.
-  g_inflight.fetch_add(1);
+  const uint8_t prev = g_inflight.fetch_add(1);
+  if (prev == 0) g_inflight_since.store(millis());
 #endif
   g_notify_task.store(xTaskGetCurrentTaskHandle());
   g_input->notify();
   g_notify_task.store(nullptr);
   if (g_notify_ok.load()) return true;
 #if defined(CONFIG_NIMBLE_ENABLED)
-  release_inflight();
+  // The caller saw the reject. The host task does not also complete this one.
+  release_one();
 #endif
   return false;
 }
 
-static bool press_raw(uint8_t k) {
+static bool slot_free(uint8_t usage) {
+  if (usage == 0 || usage >= 0xA5) return true;
+  for (uint8_t slot : g_report.keys) {
+    if (slot == usage || slot == 0) return true;
+  }
+  return false;
+}
+
+static HidSend press_raw(uint8_t k) {
+  if (!slot_free(k)) return HidSend::Skip;
   if (k >= 0xE0 && k < 0xE8) {
     g_report.modifiers = static_cast<uint8_t>(g_report.modifiers | (1u << (k - 0xE0)));
   } else if (k != 0 && k < 0xA5) {
@@ -189,36 +218,20 @@ static bool press_raw(uint8_t k) {
           break;
         }
       }
-      // Six slots are full. Retrying this event would stall the queue.
-      if (!placed) return true;
+      if (!placed) return HidSend::Skip;
     }
   } else if (g_report.modifiers == 0) {
-    // No key usage and no modifier. Nothing to put on the air.
-    return true;
+    return HidSend::Skip;
   }
-  return send_report();
+  return send_report() ? HidSend::Sent : HidSend::Retry;
 }
 
-static bool press_ascii(uint8_t k) {
-  if (k >= 0x88) {
-    k = static_cast<uint8_t>(k - 0x88);
-  } else if (k >= 0x80) {
-    g_report.modifiers = static_cast<uint8_t>(g_report.modifiers | (1u << (k - 0x80)));
-    k = 0;
-  } else {
-    k = kLayoutJis.ascii[k];
-    if (k == 0) return true;
-    if ((k & kShiftBit) != 0) {
-      g_report.modifiers = static_cast<uint8_t>(g_report.modifiers | kLeftShiftMod);
-      k = static_cast<uint8_t>(k & static_cast<uint8_t>(~kShiftBit));
-    }
-    if ((k & kAltGrBit) != 0) {
-      g_report.modifiers = static_cast<uint8_t>(g_report.modifiers | kRightAltMod);
-      k = static_cast<uint8_t>(k & static_cast<uint8_t>(~kAltGrBit));
-    }
-    if (k == kIsoReplacement) k = kIsoKey;
-  }
-  return press_raw(k);
+static HidSend press_ascii(uint8_t code) {
+  const LayoutPress key = layout_resolve_press(&kLayoutJis, code);
+  if (!key.present) return HidSend::Skip;
+  if (!slot_free(key.usage)) return HidSend::Skip;
+  g_report.modifiers = static_cast<uint8_t>(g_report.modifiers | key.modifiers);
+  return press_raw(key.usage);
 }
 
 bool hid_ble_ready() { return g_started && notifications_on(); }
@@ -226,7 +239,14 @@ bool hid_ble_ready() { return g_started && notifications_on(); }
 bool hid_ble_can_send() {
   if (!notifications_on()) return false;
 #if defined(CONFIG_NIMBLE_ENABLED)
-  return g_inflight.load() == 0;
+  if (g_discard.load() != 0) {
+    if (static_cast<uint32_t>(millis() - g_discard_since.load()) < kInflightTimeoutMs) return false;
+    g_discard.store(0);
+  }
+  if (g_inflight.load() == 0) return true;
+  if (static_cast<uint32_t>(millis() - g_inflight_since.load()) < kInflightTimeoutMs) return false;
+  expire_inflight();
+  return false;
 #else
   return true;
 #endif
@@ -234,13 +254,14 @@ bool hid_ble_can_send() {
 
 bool hid_ble_take_drop() { return g_drop.exchange(false); }
 
-bool hid_ble_press(uint8_t code) { return press_ascii(code); }
+HidSend hid_ble_press(uint8_t code) { return press_ascii(code); }
 
-bool hid_ble_press_raw(uint8_t code) { return press_raw(code); }
+HidSend hid_ble_press_raw(uint8_t code) { return press_raw(code); }
 
-bool hid_ble_release_all() {
+HidSend hid_ble_release_all() {
   memset(&g_report, 0, sizeof(g_report));
-  return send_report();
+  if (!notifications_on()) return HidSend::Retry;
+  return send_report() ? HidSend::Sent : HidSend::Retry;
 }
 
 bool hid_ble_begin() {

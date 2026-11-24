@@ -414,7 +414,8 @@ def project_root() -> Path:
 
 def check_config_page() -> list[str]:
     """The config page is one PROGMEM string, so it cannot include settings.h."""
-    text = (project_root() / "src" / "config_page.inc").read_text(encoding="utf-8")
+    root = project_root()
+    text = (root / "src" / "config_page.inc").read_text(encoding="utf-8")
     limit = TOKEN_LIMIT
     errors = []
     if f"output.maxLength = {limit};" not in text:
@@ -425,6 +426,36 @@ def check_config_page() -> list[str]:
         errors.append(
             f"src/config_page.inc output length check must be kChordTokenMax ({limit})"
         )
+    settings = (root / "include" / "settings.h").read_text(encoding="utf-8")
+    kana = re.search(r"kKanaMax\s*=\s*(\d+)", settings)
+    keys = re.findall(
+        r"^CHORD_KEY\((\w+)\)$",
+        (root / "include" / "chord_keys.inc").read_text(encoding="utf-8"),
+        re.MULTILINE,
+    )
+    shared = (root / "web" / "chord_keys.js").read_text(encoding="utf-8")
+    if kana is None:
+        errors.append("settings.h has no kKanaMax")
+    else:
+        if f"const KANA_MAX = {kana.group(1)};" not in text:
+            errors.append("config page KANA_MAX must match settings.h kKanaMax")
+        if f"const KANA_MAX = {kana.group(1)};" not in shared:
+            errors.append("web/chord_keys.js KANA_MAX must match settings.h kKanaMax")
+    key_js = "const KEYS = [" + ", ".join(f'"{name}"' for name in keys) + "];"
+    if key_js not in text:
+        errors.append("config page KEYS must match include/chord_keys.inc")
+    if key_js not in shared:
+        errors.append("web/chord_keys.js KEYS must match include/chord_keys.inc")
+    if "kana.maxLength = KANA_MAX" not in text:
+        errors.append("config page kana maxLength must use KANA_MAX")
+    if "HANDS.forEach" not in text:
+        errors.append("config page hands must come from HANDS, not a fixed split")
+    for page in ("web/index.html", "web/hotspot-mock.html"):
+        body = (root / page).read_text(encoding="utf-8")
+        if 'src="chord_keys.js"' not in body:
+            errors.append(f"{page} must load chord_keys.js")
+        if "const KEYS = [" in body:
+            errors.append(f"{page} must not copy the key list")
     return errors
 
 

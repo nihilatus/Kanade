@@ -1,5 +1,7 @@
 #include "hid_link.h"
 
+#include <string.h>
+
 #include "USB.h"
 #include "USBHIDKeyboard.h"
 #include "class/hid/hid_device.h"
@@ -26,6 +28,16 @@ static USBHIDKeyboard &usb_keys() { return *g_usb_keys; }
 
 static OutputMode g_mode = OutputMode::Usb;
 static bool g_begun = false;
+static bool g_usb_mounted = false;
+static bool g_usb_drop = false;
+
+// Local report. USBHIDKeyboard::press waits inside SendReport and still
+// returns 1 when that wait fails, so the queue does not use press().
+struct UsbKeys {
+  uint8_t modifiers;
+  uint8_t keys[6];
+};
+static UsbKeys g_usb_report{};
 
 static void usb_begin() {
   if (g_usb_keys == nullptr) return;
@@ -74,35 +86,103 @@ bool hid_link_can_send() {
   return hid_ble_can_send();
 }
 
+static void note_usb_mount() {
+  if (!g_begun || g_mode != OutputMode::Usb || g_usb_keys == nullptr) return;
+  const bool mounted = static_cast<bool>(USB);
+  if (g_usb_mounted && !mounted) g_usb_drop = true;
+  g_usb_mounted = mounted;
+}
+
 bool hid_link_take_drop() {
-  if (!g_begun || g_mode != OutputMode::Ble) return false;
+  note_usb_mount();
+  if (!g_begun) return false;
+  if (g_mode == OutputMode::Usb) {
+    if (!g_usb_drop) return false;
+    g_usb_drop = false;
+    return true;
+  }
   return hid_ble_take_drop();
 }
 
-bool hid_link_press(uint8_t code) {
-  if (!hid_link_ready()) return false;
-  if (g_mode == OutputMode::Usb) {
-    usb_keys().press(code);
-    return true;
+// Queue the report and return. Timeout 0: do not take the completion
+// semaphore. The next poll waits on tud_hid_ready() instead of blocking
+// the key scan for the host's interval.
+static HidSend usb_submit() {
+  if (!tud_hid_n_ready(0)) return HidSend::Retry;
+  hid_keyboard_report_t report{};
+  report.modifier = g_usb_report.modifiers;
+  memcpy(report.keycode, g_usb_report.keys, 6);
+  uint8_t id = HID_REPORT_ID_KEYBOARD;
+  if (tud_hid_n_get_protocol(0) == HID_PROTOCOL_BOOT) id = 0;
+  if (!tud_hid_n_report(0, id, &report, sizeof(report))) return HidSend::Retry;
+  return HidSend::Sent;
+}
+
+static bool usb_slot_free(uint8_t usage) {
+  if (usage == 0 || usage >= 0xA5) return true;
+  for (uint8_t slot : g_usb_report.keys) {
+    if (slot == usage || slot == 0) return true;
   }
+  return false;
+}
+
+static HidSend usb_place(uint8_t usage) {
+  if (usage >= 0xE0 && usage < 0xE8) {
+    g_usb_report.modifiers = static_cast<uint8_t>(g_usb_report.modifiers | (1u << (usage - 0xE0)));
+  } else if (usage != 0 && usage < 0xA5) {
+    bool found = false;
+    for (uint8_t slot : g_usb_report.keys) {
+      if (slot == usage) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      bool placed = false;
+      for (uint8_t &slot : g_usb_report.keys) {
+        if (slot == 0) {
+          slot = usage;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) return HidSend::Skip;
+    }
+  } else if (g_usb_report.modifiers == 0) {
+    return HidSend::Skip;
+  }
+  return usb_submit();
+}
+
+static HidSend usb_press(uint8_t code) {
+  const LayoutPress key = layout_resolve_press(&kLayoutJis, code);
+  if (!key.present) return HidSend::Skip;
+  if (!usb_slot_free(key.usage)) return HidSend::Skip;
+  g_usb_report.modifiers = static_cast<uint8_t>(g_usb_report.modifiers | key.modifiers);
+  return usb_place(key.usage);
+}
+
+HidSend hid_link_press(uint8_t code) {
+  if (!hid_link_ready()) return HidSend::Retry;
+  if (g_mode == OutputMode::Usb) return usb_press(code);
   return hid_ble_press(code);
 }
 
-bool hid_link_press_raw(uint8_t code) {
-  if (!hid_link_ready()) return false;
+HidSend hid_link_press_raw(uint8_t code) {
+  if (!hid_link_ready()) return HidSend::Retry;
   if (g_mode == OutputMode::Usb) {
-    usb_keys().pressRaw(code);
-    return true;
+    if (!usb_slot_free(code)) return HidSend::Skip;
+    return usb_place(code);
   }
   return hid_ble_press_raw(code);
 }
 
-bool hid_link_release_all() {
-  if (!g_begun) return false;
+HidSend hid_link_release_all() {
+  if (!g_begun) return HidSend::Retry;
   if (g_mode == OutputMode::Usb) {
-    if (!hid_link_ready()) return false;
-    usb_keys().releaseAll();
-    return true;
+    if (!hid_link_ready()) return HidSend::Retry;
+    memset(&g_usb_report, 0, sizeof(g_usb_report));
+    return usb_submit();
   }
   return hid_ble_release_all();
 }

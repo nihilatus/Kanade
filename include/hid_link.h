@@ -18,10 +18,16 @@ bool hid_link_ready();
 // and the previous notification has been handed to the controller.
 // Bluedroid has no transmit-complete event, so subscribed is enough there.
 bool hid_link_can_send();
-// BLE disconnect or lost subscription. One-shot. USB always returns false.
+// One-shot. BLE disconnect or lost subscription, or USB lost its mount.
+// The queued chord is not replayed. The caller keeps a single release-all
+// until that empty report is accepted.
 bool hid_link_take_drop();
-// False when the stack did not take this report. The caller keeps it queued.
-// True when the report was accepted, or when this event has nothing to send.
-bool hid_link_press(uint8_t code);
-bool hid_link_press_raw(uint8_t code);
-bool hid_link_release_all();
+// Sent: the stack accepted the report. Do not wait for the host to read it.
+// Retry: the stack did not take it. The caller keeps the event at the head.
+// Skip: this byte has no key, or the six key slots are full. Count it and
+// move on. A following release-all is still sent.
+enum class HidSend : uint8_t { Retry = 0, Sent, Skip };
+
+HidSend hid_link_press(uint8_t code);
+HidSend hid_link_press_raw(uint8_t code);
+HidSend hid_link_release_all();

@@ -111,7 +111,7 @@ R"HTML(
     <details id="timing">
       <summary>時間（進階）</summary>
       <p id="timing-hint" class="hint">去彈跳、放開保護、連發延遲、連發間隔。儲存後下一輪按鍵就用新值。</p>
-      <label class="timing-field">去彈跳 <input id="timing-debounce" type="number" inputmode="numeric" min="0" step="1"></label>
+      <label class="timing-field">去彈跳 <input id="timing-debounce" type="number" inputmode="numeric" min="1" step="1"></label>
       <label class="timing-field">放開保護 <input id="timing-release" type="number" inputmode="numeric" min="0" step="1"></label>
       <label class="timing-field">連發延遲 <input id="timing-delay" type="number" inputmode="numeric" min="0" step="1"></label>
       <label class="timing-field">連發間隔 <input id="timing-interval" type="number" inputmode="numeric" min="0" step="1"></label>
@@ -133,7 +133,11 @@ R"HTML(
   <div id="list"></div>
 </div>
 <script>
-const KEYS = ["LL","LU","LR","LD","LT0","LT1","LT2","RL","RU","RR","RD","RT0","RT1","RT2"];
+/* @generated-keys */
+const KEYS = ["LL", "LU", "LR", "LD", "LT0", "LT1", "LT2", "RL", "RU", "RR", "RD", "RT0", "RT1", "RT2"];
+const KANA_MAX = 47;
+const HANDS = [["左", ["LL", "LU", "LR", "LD", "LT0", "LT1", "LT2"]], ["右", ["RL", "RU", "RR", "RD", "RT0", "RT1", "RT2"]]];
+/* @end-generated-keys */
 const qInput = document.getElementById("q");
 const list = document.getElementById("list");
 const none = document.getElementById("none");
@@ -203,7 +207,7 @@ function renderRow(row, index) {
     kana.type = "text";
     kana.dataset.role = "kana";
     kana.value = row.kana;
-    kana.maxLength = 47;
+    kana.maxLength = KANA_MAX;
     kana.placeholder = "顯示字";
     kana.autocomplete = "off";
     kana.spellcheck = false;
@@ -216,10 +220,9 @@ function renderRow(row, index) {
   root.appendChild(title);
 
   const hands = el("div", "hands");
-  [["左", 0, 7], ["右", 7, 14]].forEach((part) => {
+  HANDS.forEach((part) => {
     const hand = el("div", "hand");
-    for (let i = part[1]; i < part[2]; i++) {
-      const name = KEYS[i];
+    part[1].forEach((name) => {
       const box = el("div", "key");
       box.dataset.key = name;
       box.appendChild(el("div", "kname", name));
@@ -236,7 +239,7 @@ function renderRow(row, index) {
       });
       paintKey(box, row, name);
       hand.appendChild(box);
-    }
+    });
     hands.appendChild(hand);
   });
   root.appendChild(hands);
@@ -454,7 +457,7 @@ function applyTiming(data) {
   document.getElementById("timing-hint").textContent =
     "預設去彈跳 " + defaults.debounce_ms + "、放開保護 " + defaults.release_guard_ms +
     "、連發延遲 " + defaults.repeat_delay_ms + "、連發間隔 " + defaults.repeat_interval_ms +
-    "。去彈跳小於 " + (debounceMax + 1) +
+    "。去彈跳是 1 到 " + debounceMax +
     "。放開保護至少是去彈跳加 " + limits.bounce_margin_ms + "，而且不超過 " + limits.release_max +
     "。連發延遲大於 " + (delayMin - 1) + "，而且不超過 " + limits.repeat_delay_max +
     "。連發間隔大於 " + (intervalMin - 1) + "，而且不超過 " + limits.repeat_interval_max + "。";

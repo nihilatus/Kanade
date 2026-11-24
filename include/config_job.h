@@ -1,6 +1,9 @@
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
+
+#include "chord_timing.h"
 
 // One chord-table job, shared by the key-scan poll and the HTTP worker.
 // The phase is the only synchronization word. kind and main_ok are written
@@ -38,27 +41,37 @@ enum class ConfigJobAction : uint8_t {
   RunResume
 };
 
-struct ConfigJobView {
+// The only record that crosses the scan core and the HTTP worker. Publish
+// writes every field, then release-stores phase. A reader acquire-loads phase
+// before looking at the rest. body and response are owned by whichever side
+// the phase names.
+struct ConfigJobSlot {
   ConfigJobPhase phase;
   ConfigJobKind kind;
   bool main_ok;
+  unsigned count;
+  ChordTiming timing;
+  char *body;
+  size_t body_len;
+  int code;
+  char *response;
 };
 
 // On Ok, *job is Queued for kind and main_ok is false.
 // Busy and NoWorker leave *job unchanged. NoWorker is Idle with no task to run it.
-ConfigJobQueue config_job_queue(ConfigJobView *job, ConfigJobKind kind, bool worker_up);
+ConfigJobQueue config_job_queue(ConfigJobSlot *job, ConfigJobKind kind, bool worker_up);
 
 // Queued and Resume belong to the worker. Every other phase is None.
-ConfigJobAction config_job_worker_action(ConfigJobView job);
+ConfigJobAction config_job_worker_action(ConfigJobSlot job);
 
 // Queued (GET, or a POST/reset that failed before the live table) or Resume → Done.
-bool config_job_finish(ConfigJobView *job);
+bool config_job_finish(ConfigJobSlot *job);
 
 // Queued POST, reset, timing POST, or timing reset, after storage work, → NeedMain.
-bool config_job_need_main(ConfigJobView *job);
+bool config_job_need_main(ConfigJobSlot *job);
 
 // NeedMain → Resume. ok is the live-table commit or factory load.
-bool config_job_applied(ConfigJobView *job, bool ok);
+bool config_job_applied(ConfigJobSlot *job, bool ok);
 
 // Done → Idle. The poll has taken the response.
-bool config_job_release(ConfigJobView *job);
+bool config_job_release(ConfigJobSlot *job);

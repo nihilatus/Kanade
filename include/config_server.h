@@ -4,7 +4,7 @@
 
 // SoftAP plus the chord JSON API and the phone editor page.
 // GPIO15 to GND turns the AP on; open (internal pull-up) turns it off.
-// This pin is not a chord key. config_server_poll() debounces that switch.
+// This pin is not a chord key. mode_switch_poll() debounces it.
 // While the AP is up the caller does not scan chord keys or send USB HID.
 // This poll still reads and writes at most a small slice of one HTTP client
 // and returns, so a slow or oversized request cannot delay noticing the
@@ -29,11 +29,10 @@
 // BLE mode restarts on a debounced wifi edge and does not start or stop the
 // AP in the process that noticed the edge. The level latched at begin is not
 // an edge: a switch that is already closed only serves the AP.
-void config_server_set_output_mode(OutputMode mode);
 bool config_server_restart_requested();
-// Debounced level. Valid after config_server_begin().
+// Debounced level. Valid after mode_switch_poll_begin().
 bool config_server_wifi_closed();
 
 void config_server_begin();
-void config_server_poll();
+void config_server_poll(OutputMode mode);
 bool config_ap_is_up();

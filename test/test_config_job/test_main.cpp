@@ -8,12 +8,12 @@
 
 #include <unity.h>
 
-static ConfigJobView idle_job() {
-  return ConfigJobView{ConfigJobPhase::Idle, ConfigJobKind::None, false};
+static ConfigJobSlot idle_job() {
+  return ConfigJobSlot{ConfigJobPhase::Idle, ConfigJobKind::None, false};
 }
 
 extern "C" void test_queue_without_worker_stays_idle(void) {
-  ConfigJobView job = idle_job();
+  ConfigJobSlot job = idle_job();
   TEST_ASSERT_TRUE(config_job_queue(&job, ConfigJobKind::Post, false) == ConfigJobQueue::NoWorker);
   TEST_ASSERT_TRUE(job.phase == ConfigJobPhase::Idle);
   TEST_ASSERT_TRUE(job.kind == ConfigJobKind::None);
@@ -22,16 +22,16 @@ extern "C" void test_queue_without_worker_stays_idle(void) {
 }
 
 extern "C" void test_second_queue_is_busy_until_release(void) {
-  ConfigJobView job = idle_job();
+  ConfigJobSlot job = idle_job();
   TEST_ASSERT_TRUE(config_job_queue(&job, ConfigJobKind::Post, true) == ConfigJobQueue::Ok);
-  const ConfigJobView held = job;
+  const ConfigJobSlot held = job;
   TEST_ASSERT_TRUE(config_job_queue(&job, ConfigJobKind::Get, true) == ConfigJobQueue::Busy);
   TEST_ASSERT_TRUE(job.phase == held.phase);
   TEST_ASSERT_TRUE(job.kind == held.kind);
 }
 
 extern "C" void test_post_reaches_main_before_resume(void) {
-  ConfigJobView job = idle_job();
+  ConfigJobSlot job = idle_job();
   TEST_ASSERT_TRUE(config_job_queue(&job, ConfigJobKind::Post, true) == ConfigJobQueue::Ok);
   TEST_ASSERT_TRUE(job.phase == ConfigJobPhase::Queued);
   TEST_ASSERT_TRUE(job.kind == ConfigJobKind::Post);
@@ -61,7 +61,7 @@ extern "C" void test_post_reaches_main_before_resume(void) {
 }
 
 extern "C" void test_get_finishes_without_touching_the_live_table(void) {
-  ConfigJobView job = idle_job();
+  ConfigJobSlot job = idle_job();
   TEST_ASSERT_TRUE(config_job_queue(&job, ConfigJobKind::Get, true) == ConfigJobQueue::Ok);
   TEST_ASSERT_TRUE(config_job_worker_action(job) == ConfigJobAction::RunGet);
   TEST_ASSERT_FALSE(config_job_need_main(&job));
@@ -72,7 +72,7 @@ extern "C" void test_get_finishes_without_touching_the_live_table(void) {
 }
 
 extern "C" void test_timing_post_and_reset_reach_main_before_resume(void) {
-  ConfigJobView job = idle_job();
+  ConfigJobSlot job = idle_job();
   TEST_ASSERT_TRUE(config_job_queue(&job, ConfigJobKind::TimingPost, true) == ConfigJobQueue::Ok);
   TEST_ASSERT_TRUE(config_job_worker_action(job) == ConfigJobAction::RunTimingPost);
   TEST_ASSERT_TRUE(config_job_need_main(&job));
@@ -96,7 +96,7 @@ extern "C" void test_timing_post_and_reset_reach_main_before_resume(void) {
 }
 
 extern "C" void test_reset_commit_returns_to_the_worker(void) {
-  ConfigJobView job = idle_job();
+  ConfigJobSlot job = idle_job();
   TEST_ASSERT_TRUE(config_job_queue(&job, ConfigJobKind::Reset, true) == ConfigJobQueue::Ok);
   TEST_ASSERT_TRUE(config_job_worker_action(job) == ConfigJobAction::RunReset);
   TEST_ASSERT_TRUE(config_job_need_main(&job));
@@ -270,6 +270,31 @@ extern "C" void test_replace_keeps_previous_bytes_in_bak_when_rollback_rename_fa
   expect_file(mem.tmp, false, "");
 }
 
+static bool commit_no(void *) { return false; }
+
+static bool commit_yes(void *) { return true; }
+
+extern "C" void test_install_restores_previous_when_commit_fails(void) {
+  Mem mem = mem_with_live("old");
+  const ChordFileOps ops = mem_ops(&mem);
+  const uint8_t neu[] = {'n', 'e', 'w'};
+  TEST_ASSERT_FALSE(chord_files_install(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath,
+                                        commit_no, nullptr));
+  expect_file(mem.live, true, "old");
+  expect_file(mem.bak, false, "");
+  expect_file(mem.tmp, false, "");
+}
+
+extern "C" void test_install_keeps_new_bytes_when_commit_succeeds(void) {
+  Mem mem = mem_with_live("old");
+  const ChordFileOps ops = mem_ops(&mem);
+  const uint8_t neu[] = {'n', 'e', 'w'};
+  TEST_ASSERT_TRUE(chord_files_install(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath,
+                                       commit_yes, nullptr));
+  expect_file(mem.live, true, "new");
+  expect_file(mem.bak, true, "old");
+}
+
 extern "C" void test_restore_puts_bak_back(void) {
   Mem mem = mem_with_live("broken");
   mem.bak.present = true;
@@ -326,6 +351,8 @@ int main(int argc, char **argv) {
   RUN_TEST(test_replace_keeps_live_when_backup_rename_fails);
   RUN_TEST(test_replace_restores_live_when_install_rename_fails);
   RUN_TEST(test_replace_keeps_previous_bytes_in_bak_when_rollback_rename_fails);
+  RUN_TEST(test_install_restores_previous_when_commit_fails);
+  RUN_TEST(test_install_keeps_new_bytes_when_commit_succeeds);
   RUN_TEST(test_restore_puts_bak_back);
   RUN_TEST(test_restore_removes_live_when_there_is_no_bak);
   RUN_TEST(test_restore_leaves_both_when_live_cannot_be_removed);
