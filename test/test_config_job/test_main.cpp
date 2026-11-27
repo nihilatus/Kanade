@@ -9,7 +9,10 @@
 #include <unity.h>
 
 static ConfigJobSlot idle_job() {
-  return ConfigJobSlot{ConfigJobPhase::Idle, ConfigJobKind::None, false};
+  ConfigJobSlot job{};
+  job.phase = ConfigJobPhase::Idle;
+  job.kind = ConfigJobKind::None;
+  return job;
 }
 
 extern "C" void test_queue_without_worker_stays_idle(void) {
@@ -196,7 +199,8 @@ extern "C" void test_replace_keeps_previous_bytes_as_bak(void) {
   Mem mem = mem_with_live("old");
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_TRUE(chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
+  TEST_ASSERT_TRUE(
+      chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
   expect_file(mem.live, true, "new");
   expect_file(mem.bak, true, "old");
   expect_file(mem.tmp, false, "");
@@ -207,7 +211,8 @@ extern "C" void test_replace_short_write_leaves_live(void) {
   mem.short_write = true;
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_FALSE(chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
+  TEST_ASSERT_FALSE(
+      chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
   expect_file(mem.live, true, "old");
   expect_file(mem.tmp, false, "");
   expect_file(mem.bak, false, "");
@@ -218,7 +223,8 @@ extern "C" void test_replace_open_failure_leaves_live(void) {
   mem.fail_write = true;
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n'};
-  TEST_ASSERT_FALSE(chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
+  TEST_ASSERT_FALSE(
+      chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
   expect_file(mem.live, true, "old");
   expect_file(mem.tmp, false, "");
 }
@@ -230,7 +236,8 @@ extern "C" void test_replace_stops_when_bak_cannot_be_removed(void) {
   mem.bak.fail_remove = true;
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_FALSE(chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
+  TEST_ASSERT_FALSE(
+      chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
   expect_file(mem.live, true, "old");
   expect_file(mem.bak, true, "older");
   expect_file(mem.tmp, false, "");
@@ -241,7 +248,8 @@ extern "C" void test_replace_keeps_live_when_backup_rename_fails(void) {
   mem.fail_rename[0] = true;
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_FALSE(chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
+  TEST_ASSERT_FALSE(
+      chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
   expect_file(mem.live, true, "old");
   expect_file(mem.tmp, false, "");
   expect_file(mem.bak, false, "");
@@ -252,7 +260,8 @@ extern "C" void test_replace_restores_live_when_install_rename_fails(void) {
   mem.fail_rename[1] = true;
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_FALSE(chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
+  TEST_ASSERT_FALSE(
+      chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
   expect_file(mem.live, true, "old");
   expect_file(mem.tmp, false, "");
   expect_file(mem.bak, false, "");
@@ -264,7 +273,8 @@ extern "C" void test_replace_keeps_previous_bytes_in_bak_when_rollback_rename_fa
   mem.fail_rename[2] = true;
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_FALSE(chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
+  TEST_ASSERT_FALSE(
+      chord_files_replace(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath));
   expect_file(mem.live, false, "");
   expect_file(mem.bak, true, "old");
   expect_file(mem.tmp, false, "");
@@ -278,8 +288,8 @@ extern "C" void test_install_restores_previous_when_commit_fails(void) {
   Mem mem = mem_with_live("old");
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_FALSE(chord_files_install(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath,
-                                        commit_no, nullptr));
+  TEST_ASSERT_FALSE(chord_files_install(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath,
+                                        kChordsBakPath, commit_no, nullptr));
   expect_file(mem.live, true, "old");
   expect_file(mem.bak, false, "");
   expect_file(mem.tmp, false, "");
@@ -289,8 +299,8 @@ extern "C" void test_install_keeps_new_bytes_when_commit_succeeds(void) {
   Mem mem = mem_with_live("old");
   const ChordFileOps ops = mem_ops(&mem);
   const uint8_t neu[] = {'n', 'e', 'w'};
-  TEST_ASSERT_TRUE(chord_files_install(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath, kChordsBakPath,
-                                       commit_yes, nullptr));
+  TEST_ASSERT_TRUE(chord_files_install(&ops, neu, sizeof(neu), kChordsPath, kChordsTmpPath,
+                                       kChordsBakPath, commit_yes, nullptr));
   expect_file(mem.live, true, "new");
   expect_file(mem.bak, true, "old");
 }

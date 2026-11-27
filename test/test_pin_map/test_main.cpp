@@ -10,9 +10,10 @@ extern "C" void tearDown(void) {}
 // chord key, the wifi switch, the output switch, or the fire switch moves
 // without an update.
 extern "C" void test_pin_map_matches_wiring(void) {
-  static const char *kNames[kChordKeyCount] = {
-      "LL", "LU", "LR", "LD", "LT0", "LT1", "LT2", "RL", "RU", "RR", "RD", "RT0", "RT1", "RT2"};
-  static const int kChordGpio[kChordKeyCount] = {17, 18, 10, 11, 12, 13, 14, 42, 41, 40, 39, 38, 48, 47};
+  static const char *kNames[kChordKeyCount] = {"LL", "LU", "LR", "LD", "LT0", "LT1", "LT2",
+                                               "RL", "RU", "RR", "RD", "RT0", "RT1", "RT2"};
+  static const int kChordGpio[kChordKeyCount] = {17, 18, 10, 11, 12, 13, 14,
+                                                 42, 41, 40, 39, 38, 48, 47};
 
   TEST_ASSERT_EQUAL_INT(kChordKeyCount, static_cast<int>(PinFn::RT2) + 1);
   for (int i = 0; i < kChordKeyCount; ++i) {

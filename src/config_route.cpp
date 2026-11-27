@@ -46,14 +46,16 @@ static ConfigRouteDecision go(ConfigRouteStep step, bool cors) {
 
 ConfigRouteDecision decide_config_route(const HttpRequest &req, bool token_ok) {
   const bool api = api_path(req.path);
-  const bool cors = api && req.has_origin && !req.origin_overflow && origin_allowed(req.origin, true);
+  const bool cors = api && req.has_origin && !req.origin_overflow &&
+                    origin_allowed(req.origin, true);
   const ConfigRouteId route = config_route_id(req.path);
 
   if (strcmp(req.method, "OPTIONS") == 0) {
     if (!known_path(req.path)) return drain(ConfigRouteDrain::Error, 404, "not found", cors, true);
     return drain(ConfigRouteDrain::Status, 204, nullptr, cors, true);
   }
-  if (route == ConfigRouteId::None) return drain(ConfigRouteDrain::Error, 404, "not found", false, true);
+  if (route == ConfigRouteId::None)
+    return drain(ConfigRouteDrain::Error, 404, "not found", false, true);
   if (api && (req.origin_overflow || !origin_allowed(req.origin, req.has_origin))) {
     return drain(ConfigRouteDrain::Error, 403, "來源不符", false, true);
   }
@@ -112,7 +114,8 @@ ConfigRouteDecision decide_config_route(const HttpRequest &req, bool token_ok) {
     return drain(ConfigRouteDrain::Error, 404, "not found", cors, true);
   }
   if (length == 0) return drain(ConfigRouteDrain::Error, 400, "沒有內容", cors, true);
-  const long cap = post_timing ? static_cast<long>(kTimingBodyMax) : static_cast<long>(kChordsJsonMax);
+  const long cap = post_timing ? static_cast<long>(kTimingBodyMax)
+                               : static_cast<long>(kChordsJsonMax);
   if (length > cap) return drain(ConfigRouteDrain::Error, 413, "內容太大", cors, true);
   if (post_timing) return go(ConfigRouteStep::ReadTiming, cors);
   return go(ConfigRouteStep::ReadChords, cors);

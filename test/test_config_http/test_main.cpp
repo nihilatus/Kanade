@@ -48,8 +48,7 @@ extern "C" void test_parse_post_headers(void) {
 }
 
 extern "C" void test_parse_rejects_duplicate_length_and_nul(void) {
-  const char *dup =
-      "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n";
+  const char *dup = "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n";
   expect_parse(dup, false);
   char raw[64];
   memcpy(raw, "GET / HTTP/1.1\r\n\r\n", 18);
@@ -59,14 +58,12 @@ extern "C" void test_parse_rejects_duplicate_length_and_nul(void) {
 }
 
 extern "C" void test_parse_chunked_and_huge_length(void) {
-  const char *chunked =
-      "POST /api/chords HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+  const char *chunked = "POST /api/chords HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
   HttpRequest req;
   TEST_ASSERT_TRUE(parse_http_request(chunked, strlen(chunked), &req));
   TEST_ASSERT_TRUE(req.chunked);
 
-  const char *huge =
-      "POST /api/chords HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n";
+  const char *huge = "POST /api/chords HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n\r\n";
   TEST_ASSERT_TRUE(parse_http_request(huge, strlen(huge), &req));
   TEST_ASSERT_EQUAL_INT(LONG_MAX, req.content_length);
 }

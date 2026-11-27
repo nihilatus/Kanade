@@ -14,9 +14,11 @@ static_assert(kChordReleaseGuardMs <= kReleaseGuardMaxMs, "factory release fits 
 static_assert(kChordRepeatSettleMs < 65535, "repeat delay has a value above settle");
 static_assert(kChordRepeatDelayMs > kChordRepeatSettleMs, "factory delay is after settle");
 static_assert(kChordRepeatDelayMs <= kRepeatDelayMaxMs, "factory delay fits the runtime cap");
-static_assert(kChordTapGapMs * 2 + 1 <= kRepeatIntervalMaxMs, "repeat interval has a value above one tap");
+static_assert(kChordTapGapMs * 2 + 1 <= kRepeatIntervalMaxMs,
+              "repeat interval has a value above one tap");
 static_assert(kChordRepeatIntervalMs > kChordTapGapMs * 2, "factory interval outlasts one tap");
-static_assert(kChordRepeatIntervalMs <= kRepeatIntervalMaxMs, "factory interval fits the runtime cap");
+static_assert(kChordRepeatIntervalMs <= kRepeatIntervalMaxMs,
+              "factory interval fits the runtime cap");
 static_assert(kChordBounceMs - kChordDebounceMs <= 65535, "bounce margin fits one field");
 
 static ChordTiming g_timing = {
@@ -75,8 +77,7 @@ bool chord_timing_accept(const ChordTiming &timing, char *err, size_t err_len) {
     set_err(err, err_len, msg);
     return false;
   }
-  const uint32_t bounce =
-      static_cast<uint32_t>(timing.debounce_ms) + limits.bounce_margin_ms;
+  const uint32_t bounce = static_cast<uint32_t>(timing.debounce_ms) + limits.bounce_margin_ms;
   if (timing.release_guard_ms < bounce) {
     char msg[80];
     snprintf(msg, sizeof(msg), "放開保護至少要 %u（去彈跳加 %u）", static_cast<unsigned>(bounce),

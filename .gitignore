@@ -1,8 +1,8 @@
 .pio
-.vscode/.browse.c_cpp.db*
-.vscode/c_cpp_properties.json
-.vscode/launch.json
-.vscode/ipch
+# Editor state is per machine. PlatformIO regenerates what it needs.
+.vscode/
+# Local tool output, e.g. build_chord_wasm.py --output build/...
+build/
 .clang_complete
 .gcc-flags.json
 *.pyc

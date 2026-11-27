@@ -1,0 +1,57 @@
+# Tooling config only. Kanade is firmware; tools/ holds build and test scripts,
+# not an installable package.
+
+[tool.ruff]
+target-version = "py312"
+# The tools were formatted at Black's default width; keep it.
+line-length = 88
+src = ["tools"]
+include = ["tools/**/*.py"]
+
+[tool.ruff.lint.pycodestyle]
+# The formatter wraps code at 88. Long string literals it cannot split may run
+# a little past that.
+max-line-length = 110
+
+[tool.ruff.lint]
+select = [
+  "E",    # pycodestyle errors
+  "W",    # pycodestyle warnings
+  "F",    # pyflakes
+  "I",    # import order
+  "B",    # bugbear
+  "UP",   # pyupgrade
+  "SIM",  # simplify
+  "RUF",  # ruff-specific
+]
+ignore = [
+  # Docs, comments, and messages are Traditional Chinese and use full-width
+  # punctuation on purpose.
+  "RUF001", "RUF002", "RUF003",
+  # An explicit try/except/pass and an if/else assignment read clearer here
+  # than contextlib.suppress and a long ternary.
+  "SIM105", "SIM108",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# PlatformIO extra_scripts run under SCons, which injects Import and env.
+"tools/prebuild_chord_map.py" = ["F821", "E402", "I001"]
+"tools/core_library_includes.py" = ["F821", "E402", "I001"]
+"tools/check_secrets_untracked.py" = ["F821"]
+"tools/sanitizer_link.py" = ["F821"]
+"tools/src_warnings.py" = ["F821", "E402", "I001"]
+"tools/test_recipe_vectors.py" = ["F821"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["tools"]
+# SCons scripts are not importable modules.
+exclude = [
+  "tools/prebuild_chord_map\\.py",
+  "tools/core_library_includes\\.py",
+  "tools/sanitizer_link\\.py",
+  "tools/src_warnings\\.py",
+]
+mypy_path = "tools"
+explicit_package_bases = true
+strict = true

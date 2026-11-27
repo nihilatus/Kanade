@@ -84,7 +84,7 @@ void chord_engine_reset(ChordEngine *engine);
 // waiting peak on this step and starts a new hold. Factory defaults are
 // kChordReleaseGuardMs and kChordBounceMs.
 ChordStep chord_engine_step(ChordEngine *engine, uint16_t mask, uint32_t now_ms,
-                             const ChordTiming &timing);
+                            const ChordTiming &timing);
 
 // Switching to FirstUp while ReleaseGuard is waiting sends immediately and
 // starts the post-send suppress window at now_ms. The window does not fire.

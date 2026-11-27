@@ -20,6 +20,7 @@ from __future__ import annotations
 import csv
 import sys
 from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,7 +71,7 @@ NAMED_OR_MOD = frozenset(
 LAYOUT_PUNCT = frozenset({",", ".", "/", "-", "[", "]"})
 
 
-def _import_mozc():
+def _import_mozc() -> ModuleType:
     tools = ROOT / "tools"
     if str(tools) not in sys.path:
         sys.path.insert(0, str(tools))
@@ -150,8 +151,7 @@ def main() -> int:
                 got = mozc.compose_commit(output)
                 if got != kana:
                     failures.append(
-                        f"id={row_id} output={output!r}: "
-                        f"got {got!r}, want {kana!r}"
+                        f"id={row_id} output={output!r}: got {got!r}, want {kana!r}"
                     )
     except mozc_session.MozcUnavailableError as exc:
         print(str(exc), file=sys.stderr)

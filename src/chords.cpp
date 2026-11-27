@@ -71,7 +71,7 @@ struct PsramAllocator : ArduinoJson::Allocator {
 static ChordStageStatus g_stage_status = ChordStageStatus::Rejected;
 
 static ChordStageStatus set_err(char *err, size_t err_len, const char *msg,
-                               ChordStageStatus status = ChordStageStatus::Rejected) {
+                                ChordStageStatus status = ChordStageStatus::Rejected) {
   g_stage_status = status;
   if (err != nullptr && err_len > 0) {
     snprintf(err, err_len, "%s", msg);
@@ -125,7 +125,8 @@ static bool text_ok(const char *s, bool ascii_only) {
   return true;
 }
 
-static bool mask_from_array(JsonArray arr, uint16_t *mask, char *err, size_t err_len, unsigned row) {
+static bool mask_from_array(JsonArray arr, uint16_t *mask, char *err, size_t err_len,
+                            unsigned row) {
   uint16_t bits = 0;
   for (JsonVariant value : arr) {
     if (!value.is<const char *>()) {
@@ -149,8 +150,8 @@ static bool mask_from_array(JsonArray arr, uint16_t *mask, char *err, size_t err
   return true;
 }
 
-static bool take_string(JsonObject obj, const char *key, const char **out, char *err, size_t err_len,
-                        unsigned row, const char *bad_msg) {
+static bool take_string(JsonObject obj, const char *key, const char **out, char *err,
+                        size_t err_len, unsigned row, const char *bad_msg) {
   JsonVariant value = obj[key];
   if (value.isNull()) {
     *out = "";
@@ -210,7 +211,7 @@ void chords_apply_fire_switch() {
   if (next == g_engine.mode) return;
   const uint32_t now = millis();
   fire_dispatch(chord_dispatch_set_mode(&g_engine, &g_repeat, next, now, peak_auto_repeats,
-                                      chord_timing_current()));
+                                        chord_timing_current()));
   log_fire_mode();
 }
 
@@ -364,7 +365,8 @@ ChordStageStatus chords_stage_json(const char *json, size_t len, char *err, size
     const char *kana = "";
     const char *output = "";
     if (!take_string(obj, "kana", &kana, err, err_len, row_no, "的假名不對")) return g_stage_status;
-    if (!take_string(obj, "output", &output, err, err_len, row_no, "的 output 不對")) return g_stage_status;
+    if (!take_string(obj, "output", &output, err, err_len, row_no, "的 output 不對"))
+      return g_stage_status;
     // Missing on an older chords.json means no repeat. A present value must be bool.
     bool repeat = false;
     const JsonVariant repeat_value = obj["repeat"];
@@ -375,7 +377,8 @@ ChordStageStatus chords_stage_json(const char *json, size_t len, char *err, size
     if (strlen(kana) > kKanaMax) return set_row_err(err, err_len, row_no, "的假名太長");
     if (strlen(output) > kChordTokenMax) return set_row_err(err, err_len, row_no, "的 output 太長");
     if (!text_ok(kana, false)) return set_row_err(err, err_len, row_no, "的假名有無法顯示的字元");
-    if (!text_ok(output, true)) return set_row_err(err, err_len, row_no, "的 output 只能用英數與符號");
+    if (!text_ok(output, true))
+      return set_row_err(err, err_len, row_no, "的 output 只能用英數與符號");
 
     for (size_t prev = 0; prev < i; ++prev) {
       if (g_stage_rules[prev].id == static_cast<uint16_t>(id)) {
@@ -389,7 +392,8 @@ ChordStageStatus chords_stage_json(const char *json, size_t len, char *err, size
     }
     const char *factory_kana = factory->kana != nullptr ? factory->kana : "";
     const char *factory_output = factory->output != nullptr ? factory->output : "";
-    if (required != factory->required || optional != factory->optional || repeat != factory->repeat) {
+    if (required != factory->required || optional != factory->optional ||
+        repeat != factory->repeat) {
       return set_row_err(err, err_len, row_no, "的鍵位或連射不可改");
     }
     if (factory->user_edit == kChordUserEditNo) {
@@ -492,8 +496,8 @@ enum class LoadResult : uint8_t { Ok, Rejected, NoMemory };
 
 static void log_loaded() {
   char line[80];
-  snprintf(line, sizeof(line), "chords: loaded %u rows from %s", static_cast<unsigned>(g_live_count),
-           kChordsPath);
+  snprintf(line, sizeof(line), "chords: loaded %u rows from %s",
+           static_cast<unsigned>(g_live_count), kChordsPath);
   console_println(line);
 }
 
@@ -511,8 +515,9 @@ static LoadResult stage_saved(const char *path, char *err, size_t err_len) {
     return LoadResult::Rejected;
   }
   if (read != ChordStoreRead::Ok) {
-    set_err(err, err_len, read == ChordStoreRead::Missing ? "could not open saved table"
-                                                         : "saved table rejected");
+    set_err(err, err_len,
+            read == ChordStoreRead::Missing ? "could not open saved table"
+                                            : "saved table rejected");
     return LoadResult::Rejected;
   }
   const ChordStageStatus staged = chords_stage_json(buf, got, err, err_len);
@@ -621,5 +626,5 @@ void chords_abandon() {
 void chords_poll(uint16_t mask) {
   const uint32_t now = millis();
   fire_dispatch(chord_dispatch_step(&g_engine, &g_repeat, mask, now, peak_auto_repeats,
-                                   chord_timing_current()));
+                                    chord_timing_current()));
 }

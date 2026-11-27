@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile src/chord_core.cpp into web/chord_core.wasm.
+"""Compile the pure chord engine (chord_match/chord_engine) into web/chord_core.wasm.
 
 The practice page loads that module. PlatformIO does not. The Emscripten
 version is wasm/emsdk-version.txt; CI rebuilds with that version and checks
@@ -16,7 +16,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -117,7 +116,8 @@ def main() -> int:
         emcc,
         str(ROOT / "wasm" / "chord_api.cpp"),
         str(ROOT / "src" / "chord_timing.cpp"),
-        str(ROOT / "src" / "chord_core.cpp"),
+        str(ROOT / "src" / "chord_match.cpp"),
+        str(ROOT / "src" / "chord_engine.cpp"),
         "-I",
         str(ROOT / "include"),
         "-std=c++17",

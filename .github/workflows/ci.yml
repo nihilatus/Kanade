@@ -2,8 +2,34 @@ name: ci
 
 on:
   push:
+  pull_request:
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Pinned so a new clang-format release cannot fail CI on unchanged code.
+      - name: Install linters
+        run: pip install clang-format==23.1.5 ruff==0.17.6 mypy==2.4.1
+
+      - name: C++ format
+        run: clang-format --dry-run --Werror src/*.cpp src/*.h include/*.h test/*/*.cpp test/*/*.h wasm/*.cpp
+
+      - name: Python lint
+        run: ruff check tools
+
+      - name: Python format
+        run: ruff format --check tools
+
+      - name: Python types
+        run: mypy
+
   test-and-build:
     runs-on: ubuntu-latest
     steps:
@@ -25,8 +51,11 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Native tests
+      - name: Native tests (warnings are errors)
         run: pio test -e native
+
+      - name: Native tests under ASan and UBSan
+        run: pio test -e native_asan
 
       - name: Recipe vectors
         run: python tools/test_recipe_vectors.py

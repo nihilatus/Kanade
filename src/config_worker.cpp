@@ -71,7 +71,7 @@ static void mark_need_main(ConfigJobSlot *slot) {
 static void remember_error(ConfigJobSlot *slot, int code, const char *msg) {
   slot->code = code;
   mem_free(slot->response);
-  slot->response = json_error(msg);
+  slot->response = config_json_error(msg);
   mark_done(slot);
 }
 
@@ -79,8 +79,8 @@ char *config_format_timing_json(bool with_ok) {
   char *buf = static_cast<char *>(mem_alloc(768));
   if (buf == nullptr) return nullptr;
   size_t wrote = 0;
-  if (!config_timing_format(chord_timing_current(), chord_timing_factory(), chord_timing_limits(), with_ok,
-                            buf, 768, &wrote)) {
+  if (!config_timing_format(chord_timing_current(), chord_timing_factory(), chord_timing_limits(),
+                            with_ok, buf, 768, &wrote)) {
     mem_free(buf);
     return nullptr;
   }
@@ -169,7 +169,8 @@ static void run_post(ConfigJobSlot *slot) {
                    err[0] != '\0' ? err : "JSON 格式不對");
     return;
   }
-  const bool wrote = chord_store_replace(reinterpret_cast<const uint8_t *>(slot->body), slot->body_len);
+  const bool wrote = chord_store_replace(reinterpret_cast<const uint8_t *>(slot->body),
+                                         slot->body_len);
   mem_free(slot->body);
   slot->body = nullptr;
   if (!wrote) {
@@ -303,7 +304,8 @@ ConfigJobQueue config_job_submit(ConfigJobKind kind, char *body, size_t len) {
 
 void config_worker_start() {
   if (g_worker != nullptr) return;
-  const BaseType_t ok = xTaskCreatePinnedToCore(worker_fn, "cfghttp", 16384, nullptr, 1, &g_worker, 0);
+  const BaseType_t ok = xTaskCreatePinnedToCore(worker_fn, "cfghttp", 16384, nullptr, 1, &g_worker,
+                                                0);
   if (ok != pdPASS) {
     g_worker = nullptr;
     console_println("HTTP worker failed; chord save and load stay off");

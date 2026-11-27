@@ -33,8 +33,7 @@ extern "C" void test_missing_field(void) {
   ChordTiming timing{};
   char err[80];
   err[0] = '\0';
-  const char *text =
-      "{\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_ms\":33}";
+  const char *text = "{\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_ms\":33}";
   TEST_ASSERT_FALSE(parse_text(text, &timing, err, sizeof(err)));
   TEST_ASSERT_EQUAL_STRING("缺少去彈跳", err);
 }
@@ -43,17 +42,20 @@ extern "C" void test_non_integer(void) {
   ChordTiming timing{};
   char err[80];
   const char *boolean =
-      "{\"debounce_ms\":true,\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_ms\":33}";
+      "{\"debounce_ms\":true,\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_"
+      "ms\":33}";
   TEST_ASSERT_FALSE(parse_text(boolean, &timing, err, sizeof(err)));
   TEST_ASSERT_EQUAL_STRING("時間參數必須是整數", err);
 
   const char *fraction =
-      "{\"debounce_ms\":1.5,\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_ms\":33}";
+      "{\"debounce_ms\":1.5,\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_ms\":"
+      "33}";
   TEST_ASSERT_FALSE(parse_text(fraction, &timing, err, sizeof(err)));
   TEST_ASSERT_EQUAL_STRING("時間參數必須是整數", err);
 
   const char *text =
-      "{\"debounce_ms\":\"8\",\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_ms\":33}";
+      "{\"debounce_ms\":\"8\",\"release_guard_ms\":10,\"repeat_delay_ms\":400,\"repeat_interval_"
+      "ms\":33}";
   TEST_ASSERT_FALSE(parse_text(text, &timing, err, sizeof(err)));
   TEST_ASSERT_EQUAL_STRING("時間參數必須是整數", err);
 }

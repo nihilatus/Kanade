@@ -9,7 +9,7 @@
 #include "config_http.h"
 #include "config_job.h"
 
-char *json_error(const char *msg);
+char *config_json_error(const char *msg);
 
 bool config_token_ok(const HttpRequest &req);
 void config_conn_listen();

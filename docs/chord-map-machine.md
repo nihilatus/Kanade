@@ -8,7 +8,7 @@ Generated machine table: [`../data/chord_map.machine.csv`](../data/chord_map.mac
 
 That command rewrites the machine CSV and [`../include/chord_map.inc`](../include/chord_map.inc). Unknown key tokens, the same key set mapped to different outputs, or an output the firmware would skip make the script exit non-zero and fail the PlatformIO build. A skipped token is a bad combo (`Shift+Nope`), a byte outside printable ASCII, or a token longer than `kChordTokenMax` (`include/settings.h`). On the device that token is only logged; the rest of the recipe can still be sent. When more than `kChordSkipCap` tokens are skipped, later ones are counted without their text, and the valid tokens are still sent. An output that does not fit in the event buffer is not sent at all. The factory table is not allowed to rely on that. A bare word that is not a key name, such as `Backspce`, is typed as letters. It is not a skip. `Shift+Backspce` is a skip, and the build rejects it. Firmware uses the generated include as the factory table. A chord table saved from the phone is stored in LittleFS as `chords.json` and overrides the factory table until the page’s reset action deletes it.
 
-The browser practice page [`../web/index.html`](../web/index.html) loads [`../web/chord_core.wasm`](../web/chord_core.wasm), built from [`../src/chord_core.cpp`](../src/chord_core.cpp), and fetches this same CSV (serve the repo root; see the README). “載入 CSV” can try another file with these columns; “改回機器表” loads this one again. Matching, the peak, both send timings, and repeat run in that module. The page does not keep a second copy.
+The browser practice page [`../web/index.html`](../web/index.html) loads [`../web/chord_core.wasm`](../web/chord_core.wasm), built from [`../src/chord_match.cpp`](../src/chord_match.cpp) and [`../src/chord_engine.cpp`](../src/chord_engine.cpp), and fetches this same CSV (serve the repo root; see the README). “載入 CSV” can try another file with these columns; “改回機器表” loads this one again. Matching, the peak, both send timings, and repeat run in that module. The page does not keep a second copy.
 
 ## 人編 CSV
 
@@ -100,13 +100,13 @@ Equivalent view: among rows whose allowed envelope `required ∪ optional` cover
 
 ## Host tests
 
-Rule matching, the peak snapshot, both send timings, and recipe parsing live in [`../src/chord_core.cpp`](../src/chord_core.cpp). That file does not use Arduino. From the repo root, before flashing a change to the guard time, first-up behavior, or match order:
+Rule matching, the peak snapshot, both send timings, and recipe parsing are declared in [`../include/chord_core.h`](../include/chord_core.h) and split across [`../src/chord_match.cpp`](../src/chord_match.cpp), [`../src/chord_engine.cpp`](../src/chord_engine.cpp), and [`../src/chord_recipe.cpp`](../src/chord_recipe.cpp). Those files do not use Arduino. From the repo root, before flashing a change to the guard time, first-up behavior, or match order:
 
 ```text
 pio test -e native
 ```
 
-The chord test reads every row of [`../data/chord_map.machine.csv`](../data/chord_map.machine.csv) and rebuilds the expected match from that row. Recipe tokens are locked by [`../test/recipe_vectors.tsv`](../test/recipe_vectors.tsv): that test and `python tools/test_recipe_vectors.py` both read that file. `pio test -e native` runs the Python check first, then the chord tests and the config HTTP and job tests. The native build compiles `chord_core.cpp`, `chord_timing.cpp`, `chord_timing_nv.cpp`, `config_http.cpp`, `config_job.cpp`, and `config_files.cpp`.
+The chord test reads every row of [`../data/chord_map.machine.csv`](../data/chord_map.machine.csv) and rebuilds the expected match from that row. Recipe tokens are locked by [`../test/recipe_vectors.tsv`](../test/recipe_vectors.tsv): that test and `python tools/test_recipe_vectors.py` both read that file. `pio test -e native` runs the Python check first, then the chord tests and the config HTTP and job tests. The native build compiles `chord_match.cpp`, `chord_engine.cpp`, `chord_recipe.cpp`, `chord_timing.cpp`, `chord_timing_nv.cpp`, `config_http.cpp`, `config_job.cpp`, and `config_files.cpp`.
 
 To check that factory `output` recipes still compose under Mozc (an approximation of Google 日本語入力, not the Windows binary, and not a substitute for device acceptance):
 

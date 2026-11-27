@@ -19,7 +19,9 @@ static bool lfs_exists(void *, const char *path) { return LittleFS.exists(path);
 
 static bool lfs_remove(void *, const char *path) { return LittleFS.remove(path); }
 
-static bool lfs_rename(void *, const char *from, const char *to) { return LittleFS.rename(from, to); }
+static bool lfs_rename(void *, const char *from, const char *to) {
+  return LittleFS.rename(from, to);
+}
 
 static bool lfs_write(void *, const char *path, const uint8_t *data, size_t len) {
   File file = LittleFS.open(path, "w");
@@ -41,7 +43,8 @@ static bool remove_present(const char *path) {
 
 bool chord_store_install(const uint8_t *data, size_t len, bool (*commit)(void *ctx), void *ctx) {
   const ChordFileOps ops = lfs_ops();
-  return chord_files_install(&ops, data, len, kChordsPath, kChordsTmpPath, kChordsBakPath, commit, ctx);
+  return chord_files_install(&ops, data, len, kChordsPath, kChordsTmpPath, kChordsBakPath, commit,
+                             ctx);
 }
 
 bool chord_store_replace(const uint8_t *data, size_t len) {
@@ -57,7 +60,8 @@ bool chord_store_restore() {
 bool chord_store_drop_bak() { return remove_present(kChordsBakPath); }
 
 bool chord_store_erase() {
-  return remove_present(kChordsBakPath) && remove_present(kChordsTmpPath) && remove_present(kChordsPath);
+  return remove_present(kChordsBakPath) && remove_present(kChordsTmpPath) &&
+         remove_present(kChordsPath);
 }
 
 bool chord_store_exists(const char *path) {

@@ -36,8 +36,8 @@ void mode_switch_poll_begin() {
   for (int i = 0; i < kModeSwitchCount; ++i) {
     const ModeSwitchDesc &desc = kModeSwitches[i];
     const int pin = pin_gpio(desc.pin);
-    const bool closed =
-        desc.id == ModeSwitch::Output ? output_switch_boot_closed() : level_closed(pin);
+    const bool closed = desc.id == ModeSwitch::Output ? output_switch_boot_closed()
+                                                      : level_closed(pin);
     pinMode(pin, INPUT_PULLUP);
     Slot &slot = g_slots[i];
     slot.raw = closed;

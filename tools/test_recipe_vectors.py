@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run test/recipe_vectors.tsv against tools/recipe.py.
 
-Also checks that recipe.py's key tables match src/chord_core.cpp, and that
+Also checks that recipe.py's key tables match src/chord_recipe.cpp, and that
 every output in the machine CSV would be sent rather than skipped.
 
 `pio test -e native` runs this first. From the repo root:
@@ -14,7 +14,10 @@ from __future__ import annotations
 import csv
 import re
 import sys
+from collections.abc import Iterable
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1] if "__file__" in globals() else None
 
@@ -27,7 +30,7 @@ def _root() -> Path:
     return project_root()
 
 
-def _import_recipe():
+def _import_recipe() -> ModuleType:
     tools_dir = _root() / "tools"
     if str(tools_dir) not in sys.path:
         sys.path.insert(0, str(tools_dir))
@@ -46,11 +49,13 @@ def _constexpr(header: str, name: str) -> int:
     return int(match.group(1))
 
 
-def _cpp_tables(source: str) -> tuple[list[tuple[str, str, int]], list[tuple[str, str]]]:
+def _cpp_tables(
+    source: str,
+) -> tuple[list[tuple[str, str, int]], list[tuple[str, str]]]:
     named_at = source.find("static const Item kNamed[]")
     named_end = source.find("};", named_at)
     if named_at < 0 or named_end < 0:
-        raise ValueError("kNamed table missing from chord_core.cpp")
+        raise ValueError("kNamed table missing from chord_recipe.cpp")
     named_block = source[named_at:named_end]
     named = []
     for match in re.finditer(
@@ -62,17 +67,17 @@ def _cpp_tables(source: str) -> tuple[list[tuple[str, str, int]], list[tuple[str
     mod_at = source.find("static bool modifier_kind")
     mod_end = source.find("static void add_skip", mod_at)
     if mod_at < 0 or mod_end < 0:
-        raise ValueError("modifier_kind missing from chord_core.cpp")
+        raise ValueError("modifier_kind missing from chord_recipe.cpp")
     mod_block = source[mod_at:mod_end]
     names = re.findall(r'strcmp\(word, "([^"]+)"\)', mod_block)
     kinds = re.findall(r"ChordKeyKind::(\w+)", mod_block)
-    return named, list(zip(names, kinds))
+    return named, list(zip(names, kinds, strict=True))
 
 
-def _check_cpp_mirror(recipe) -> list[str]:
+def _check_cpp_mirror(recipe: ModuleType) -> list[str]:
     root = _root()
     header = (root / "include" / "settings.h").read_text(encoding="utf-8")
-    source = (root / "src" / "chord_core.cpp").read_text(encoding="utf-8")
+    source = (root / "src" / "chord_recipe.cpp").read_text(encoding="utf-8")
     errors = []
     expected = {
         "kChordRecipeCap": recipe.RECIPE_CAP,
@@ -89,15 +94,17 @@ def _check_cpp_mirror(recipe) -> list[str]:
     if named != list(recipe.NAMED):
         errors.append(f"named keys differ:\n  cpp {named}\n  py  {list(recipe.NAMED)}")
     if mods != list(recipe.MODIFIERS):
-        errors.append(f"modifiers differ:\n  cpp {mods}\n  py  {list(recipe.MODIFIERS)}")
+        errors.append(
+            f"modifiers differ:\n  cpp {mods}\n  py  {list(recipe.MODIFIERS)}"
+        )
     return errors
 
 
-def _show_events(events) -> str:
+def _show_events(events: Iterable[tuple[object, object, object, object]]) -> str:
     return ";".join(f"{op}:{kind}:{code}:{gap}" for op, kind, code, gap in events)
 
 
-def _show_skips(skips) -> str:
+def _show_skips(skips: Iterable[tuple[int, bool, bytes]]) -> str:
     shown = []
     for length, too_long, text in skips:
         rendered = text.decode("utf-8", "backslashreplace")
@@ -105,7 +112,7 @@ def _show_skips(skips) -> str:
     return ";".join(shown)
 
 
-def _check_vectors(recipe) -> list[str]:
+def _check_vectors(recipe: ModuleType) -> list[str]:
     path = recipe.vectors_path()
     errors = []
     try:
@@ -133,13 +140,11 @@ def _check_vectors(recipe) -> list[str]:
                 f"{where}: skips\n  got  {_show_skips(got_skips)}\n  want {_show_skips(case.skips)}"
             )
         if not case.overflow and got.skip_total != len(got.skips):
-            errors.append(
-                f"{where}: skip_total {got.skip_total} want {len(got.skips)}"
-            )
+            errors.append(f"{where}: skip_total {got.skip_total} want {len(got.skips)}")
     return errors
 
 
-def _check_machine_csv(recipe) -> list[str]:
+def _check_machine_csv(recipe: ModuleType) -> list[str]:
     path = _root() / "data" / "chord_map.machine.csv"
     errors = []
     editable = []
@@ -172,10 +177,10 @@ def _check_human_user_edit() -> list[str]:
     errors = []
     with path.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
-        if list(reader.fieldnames or [])[-1:] != ["user_edit"]:
-            # Full header checked by the build script; here only require the column.
-            if "user_edit" not in (reader.fieldnames or []):
-                return [f"{path.name}: missing user_edit column"]
+        fieldnames = list(reader.fieldnames or [])
+        # Full header checked by the build script; here only require the column.
+        if fieldnames[-1:] != ["user_edit"] and "user_edit" not in fieldnames:
+            return [f"{path.name}: missing user_edit column"]
         for lineno, row in enumerate(reader, start=2):
             label = (row.get("label") or "").strip()
             output = (row.get("output") or "").strip()
@@ -193,7 +198,7 @@ def _check_human_user_edit() -> list[str]:
     return errors
 
 
-def _check_build_helper(recipe) -> list[str]:
+def _check_build_helper(recipe: ModuleType) -> list[str]:
     errors = []
     if recipe.recipe_build_error("a") is not None:
         errors.append("plain output was rejected")
@@ -233,15 +238,16 @@ def main() -> int:
     return 0
 
 
+env: Any = None
 try:
-    Import("env")  # type: ignore[name-defined]
+    Import("env")  # type: ignore[name-defined]  # SCons injects Import and env.
 except NameError:
-    env = None
+    pass
 
 if env is not None:
-    ROOT = Path(env.subst("$PROJECT_DIR"))  # type: ignore[name-defined]
+    ROOT = Path(env.subst("$PROJECT_DIR"))
     _status = main()
     if _status:
-        env.Exit(_status)  # type: ignore[name-defined]
+        env.Exit(_status)
 elif __name__ == "__main__":
     sys.exit(main())

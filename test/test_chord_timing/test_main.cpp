@@ -66,8 +66,8 @@ extern "C" void test_debounce_at_switch_window_is_rejected(void) {
 extern "C" void test_release_shorter_than_bounce_is_rejected(void) {
   char err[96];
   err[0] = '\0';
-  const uint16_t bounce =
-      static_cast<uint16_t>(kChordDebounceMs + (kChordBounceMs - kChordDebounceMs));
+  const uint16_t bounce = static_cast<uint16_t>(kChordDebounceMs +
+                                                (kChordBounceMs - kChordDebounceMs));
   ChordTiming timing = with_release(static_cast<uint16_t>(bounce - 1));
   TEST_ASSERT_FALSE(chord_timing_accept(timing, err, sizeof(err)));
   TEST_ASSERT_TRUE(err[0] != '\0');

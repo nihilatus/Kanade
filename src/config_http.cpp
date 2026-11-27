@@ -51,7 +51,8 @@ static bool parse_content_length(const char *value, size_t len, long *out) {
   return true;
 }
 
-static void copy_capped(char *dst, size_t dst_len, const char *src, size_t src_len, bool *overflow) {
+static void copy_capped(char *dst, size_t dst_len, const char *src, size_t src_len,
+                        bool *overflow) {
   if (src_len >= dst_len) {
     *overflow = true;
     dst[0] = '\0';
@@ -72,7 +73,8 @@ bool parse_http_request(const char *data, size_t len, HttpRequest *out) {
 
   const char *cursor = data;
   const char *block_end = data + header_end;
-  const char *line_end = static_cast<const char *>(memchr(cursor, '\n', static_cast<size_t>(block_end - cursor)));
+  const char *line_end = static_cast<const char *>(
+      memchr(cursor, '\n', static_cast<size_t>(block_end - cursor)));
   if (line_end == nullptr || line_end == cursor || line_end[-1] != '\r') return false;
 
   if (!take_token(cursor, line_end, out->method, sizeof(out->method))) return false;
@@ -91,9 +93,11 @@ bool parse_http_request(const char *data, size_t len, HttpRequest *out) {
   bool saw_length = false;
   while (cursor < block_end) {
     if (cursor + 1 < block_end && cursor[0] == '\r' && cursor[1] == '\n') break;
-    line_end = static_cast<const char *>(memchr(cursor, '\n', static_cast<size_t>(block_end - cursor)));
+    line_end = static_cast<const char *>(
+        memchr(cursor, '\n', static_cast<size_t>(block_end - cursor)));
     if (line_end == nullptr || line_end == cursor || line_end[-1] != '\r') return false;
-    const char *colon = static_cast<const char *>(memchr(cursor, ':', static_cast<size_t>(line_end - cursor)));
+    const char *colon = static_cast<const char *>(
+        memchr(cursor, ':', static_cast<size_t>(line_end - cursor)));
     if (colon == nullptr || colon == cursor) return false;
     const char *name = cursor;
     const size_t name_len = static_cast<size_t>(colon - cursor);
@@ -103,7 +107,8 @@ bool parse_http_request(const char *data, size_t len, HttpRequest *out) {
       ++value;
       --value_len;
     }
-    while (value_len > 0 && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t')) --value_len;
+    while (value_len > 0 && (value[value_len - 1] == ' ' || value[value_len - 1] == '\t'))
+      --value_len;
 
     if (name_eq(name, name_len, "content-length")) {
       if (saw_length) return false;

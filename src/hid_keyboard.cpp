@@ -333,7 +333,8 @@ void hid_type_recipe(const char *recipe) {
   }
 
   size_t folded_count = 0;
-  if (!layout_apply(&kLayoutJis, parsed.events, parsed.count, g_folded, kChordRecipeCap, &folded_count)) {
+  if (!layout_apply(&kLayoutJis, parsed.events, parsed.count, g_folded, kChordRecipeCap,
+                    &folded_count)) {
     note_dropped();
     console_println("hid layout rewrite failed, skipped");
     return;

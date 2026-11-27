@@ -81,19 +81,23 @@ static void restart_for_switch() {
 // First 2000 loop() bodies in each WiFi mode. delay(1) is included.
 static constexpr uint32_t kLoopMeasureSamples = 2000;
 
-static uint32_t g_loop_max_off_us = 0;
-static uint32_t g_loop_max_on_us = 0;
-static uint32_t g_loop_n_off = 0;
-static uint32_t g_loop_n_on = 0;
-static bool g_loop_done_off = false;
-static bool g_loop_done_on = false;
+struct LoopMeasure {
+  uint32_t max_off_us = 0;
+  uint32_t max_on_us = 0;
+  uint32_t n_off = 0;
+  uint32_t n_on = 0;
+  bool done_off = false;
+  bool done_on = false;
+};
 
-static bool loop_measure_done() { return g_loop_done_off && g_loop_done_on; }
+static LoopMeasure g_loop_measure;
+
+static bool loop_measure_done() { return g_loop_measure.done_off && g_loop_measure.done_on; }
 
 static void loop_measure_note(uint32_t elapsed_us, bool ap_on) {
-  uint32_t *max_us = ap_on ? &g_loop_max_on_us : &g_loop_max_off_us;
-  uint32_t *count = ap_on ? &g_loop_n_on : &g_loop_n_off;
-  bool *done = ap_on ? &g_loop_done_on : &g_loop_done_off;
+  uint32_t *max_us = ap_on ? &g_loop_measure.max_on_us : &g_loop_measure.max_off_us;
+  uint32_t *count = ap_on ? &g_loop_measure.n_on : &g_loop_measure.n_off;
+  bool *done = ap_on ? &g_loop_measure.done_on : &g_loop_measure.done_off;
   if (*done) return;
   if (elapsed_us > *max_us) *max_us = elapsed_us;
   if (++(*count) < kLoopMeasureSamples) return;
@@ -105,36 +109,39 @@ static void loop_measure_note(uint32_t elapsed_us, bool ap_on) {
 }
 #endif
 
-// False until loop() sees the AP. setup() may already have started it.
-static bool g_ap_was_up = false;
+struct InputGate {
+  // False until loop() sees the AP. setup() may already have started it.
+  bool ap_was_up = false;
+  // False until every chord key has been debounced up after boot or AP-off,
+  // or until a stuck contact has been latched as a baseline.
+  // Held keys must not enter the chord engine as a fresh chord.
+  bool input_armed = false;
+  bool unarmed_wait = false;
+  uint32_t unarmed_since = 0;
+  // Bits held when the wait gave up. Cleared one by one as each key is seen up.
+  // Those bits are not part of the mask the engine sees.
+  uint16_t baseline = 0;
+};
 
-// False until every chord key has been debounced up after boot or AP-off,
-// or until a stuck contact has been latched as a baseline.
-// Held keys must not enter the chord engine as a fresh chord.
-static bool g_input_armed = false;
-static bool g_unarmed_wait = false;
-static uint32_t g_unarmed_since = 0;
-// Bits held when the wait gave up. Cleared one by one as each key is seen up.
-// Those bits are not part of the mask the engine sees.
-static uint16_t g_baseline = 0;
+static InputGate g_gate;
 
 static uint16_t chord_mask() {
   const uint16_t raw = buttons_mask();
-  g_baseline = static_cast<uint16_t>(g_baseline & raw);
-  return static_cast<uint16_t>(raw & static_cast<uint16_t>(~g_baseline));
+  g_gate.baseline = static_cast<uint16_t>(g_gate.baseline & raw);
+  return static_cast<uint16_t>(raw & static_cast<uint16_t>(~g_gate.baseline));
 }
 
 static void disarm_input() {
-  g_input_armed = false;
-  g_unarmed_wait = false;
-  g_baseline = 0;
+  g_gate.input_armed = false;
+  g_gate.unarmed_wait = false;
+  g_gate.baseline = 0;
 }
 
 static void arm_input(uint16_t baseline) {
-  g_baseline = baseline;
+  g_gate.baseline = baseline;
   buttons_resync();
-  g_input_armed = true;
-  g_unarmed_wait = false;
+  g_gate.input_armed = true;
+  g_gate.unarmed_wait = false;
 }
 
 void loop() {
@@ -148,7 +155,7 @@ void loop() {
   config_server_poll(output_switch_mode());
   restart_for_switch();
   const bool ap_up = config_ap_is_up();
-  if (ap_up != g_ap_was_up) {
+  if (ap_up != g_gate.ap_was_up) {
     if (ap_up) {
       chords_abandon();
       hid_keyboard_silence();
@@ -156,29 +163,29 @@ void loop() {
     } else {
       buttons_resync();
     }
-    g_ap_was_up = ap_up;
+    g_gate.ap_was_up = ap_up;
   }
   if (fire_switch_poll(millis())) chords_apply_fire_switch();
   if (!ap_up) {
     buttons_poll();
     console_commands_trace_keys();
-    if (!g_input_armed) {
-      if (!g_unarmed_wait) {
-        g_unarmed_since = millis();
-        g_unarmed_wait = true;
+    if (!g_gate.input_armed) {
+      if (!g_gate.unarmed_wait) {
+        g_gate.unarmed_since = millis();
+        g_gate.unarmed_wait = true;
       }
       if (buttons_mask() == 0) {
         arm_input(0);
-      } else if (static_cast<uint32_t>(millis() - g_unarmed_since) >= kInputArmTimeoutMs) {
+      } else if (static_cast<uint32_t>(millis() - g_gate.unarmed_since) >= kInputArmTimeoutMs) {
         arm_input(buttons_mask());
         console_println("input armed, held keys are baseline");
       }
     }
-    if (g_input_armed) chords_poll(chord_mask());
+    if (g_gate.input_armed) chords_poll(chord_mask());
   }
   // A release-all still has to leave the host, including while the AP is up
   // or chord input is waiting for every key to read up. Nothing else is sent.
-  if ((!ap_up && g_input_armed) || hid_keyboard_release_pending()) hid_keyboard_poll();
+  if ((!ap_up && g_gate.input_armed) || hid_keyboard_release_pending()) hid_keyboard_poll();
   console_commands_poll();
   delay(1);
 #if CHORD_MEASURE_LOOP

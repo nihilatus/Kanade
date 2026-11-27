@@ -10,13 +10,19 @@ import re
 import shutil
 import subprocess
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, Queue
-from typing import Iterable
-
+from types import TracebackType
+from typing import TypeAlias
 
 HELPER_NAME = "mozc_emacs_helper"
+
+# One parsed helper reply: nested lists of strings, ints, and t/nil as bools.
+# TypeAlias rather than a `type` statement so the module still imports on
+# Python older than 3.12.
+Sexp: TypeAlias = "str | int | bool | list[Sexp]"  # noqa: UP040
 
 
 def find_helper() -> str | None:
@@ -61,7 +67,7 @@ def _unescape(s: str) -> str:
     return "".join(out)
 
 
-def parse_sexp(text: str):
+def parse_sexp(text: str) -> Sexp:
     """Parse one Mozc helper S-expression into nested lists / atoms."""
 
     pos = 0
@@ -72,14 +78,14 @@ def parse_sexp(text: str):
         while pos < n and text[pos].isspace():
             pos += 1
 
-    def read_value():
+    def read_value() -> Sexp:
         nonlocal pos
         skip_ws()
         if pos >= n:
             raise MozcProtocolError(f"truncated S-expression: {text!r}")
         if text[pos] == "(":
             pos += 1
-            items = []
+            items: list[Sexp] = []
             while True:
                 skip_ws()
                 if pos >= n:
@@ -111,7 +117,7 @@ def parse_sexp(text: str):
     return value
 
 
-def _alist_get(node, key: str):
+def _alist_get(node: Sexp | None, key: str) -> Sexp | None:
     """Return value for KEY in an association list ((k . v) ...)."""
     if not isinstance(node, list):
         return None
@@ -129,7 +135,7 @@ def _alist_get(node, key: str):
     return None
 
 
-def _walk_values(node, out: list[str]) -> None:
+def _walk_values(node: Sexp | None, out: list[str]) -> None:
     if isinstance(node, list):
         if (
             len(node) >= 3
@@ -142,7 +148,7 @@ def _walk_values(node, out: list[str]) -> None:
             _walk_values(child, out)
 
 
-def _result_value(output) -> str | None:
+def _result_value(output: Sexp | None) -> str | None:
     result = _alist_get(output, "result")
     if result is None:
         return None
@@ -150,7 +156,7 @@ def _result_value(output) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _preedit_text(output) -> str:
+def _preedit_text(output: Sexp | None) -> str:
     preedit = _alist_get(output, "preedit")
     if not isinstance(preedit, list):
         return ""
@@ -176,7 +182,7 @@ def _preedit_text(output) -> str:
     return "".join(parts)
 
 
-def _candidate_values(output) -> list[str]:
+def _candidate_values(output: Sexp | None) -> list[str]:
     found: list[str] = []
     # Prefer structured candidate lists when present.
     for key in ("all-candidate-words", "candidates"):
@@ -223,10 +229,12 @@ class MozcSession:
     _reader: threading.Thread | None = field(default=None, init=False, repr=False)
     _event_id: int = field(default=0, init=False)
     _session_id: int | None = field(default=None, init=False)
-    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False
+    )
 
     @classmethod
-    def open(cls, helper_path: str | None = None) -> "MozcSession":
+    def open(cls, helper_path: str | None = None) -> MozcSession:
         path = helper_path or find_helper()
         if not path:
             raise MozcUnavailableError(
@@ -274,7 +282,7 @@ class MozcSession:
         self._event_id += 1
         return self._event_id
 
-    def _send_raw(self, command: str, timeout: float = 5.0):
+    def _send_raw(self, command: str, timeout: float = 5.0) -> Sexp:
         if self._proc is None or self._proc.stdin is None:
             raise MozcProtocolError("helper not running")
         self._proc.stdin.write(command + "\n")
@@ -304,7 +312,7 @@ class MozcSession:
         self._delete_session()
         self._create_session()
 
-    def _send_key(self, key: str, timeout: float = 5.0):
+    def _send_key(self, key: str, timeout: float = 5.0) -> Sexp | None:
         if self._session_id is None:
             self._create_session()
         assert self._session_id is not None
@@ -394,10 +402,15 @@ class MozcSession:
                     self._proc.kill()
                 self._proc = None
 
-    def __enter__(self) -> "MozcSession":
+    def __enter__(self) -> MozcSession:
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         self.close()
 
 

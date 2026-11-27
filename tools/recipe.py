@@ -1,4 +1,4 @@
-"""Recipe parser matching src/chord_core.cpp.
+"""Recipe parser matching src/chord_recipe.cpp.
 
 Walks UTF-8 bytes, not characters. A token the firmware would add_skip is a
 skip here too. test/recipe_vectors.tsv is the shared oracle: this module and
@@ -33,7 +33,7 @@ GAP_NONE = _settings_int("kChordGapNone")
 TOKEN_LIMIT = _settings_int("kChordTokenMax")
 SKIP_TEXT = _settings_int("kChordSkipText")
 
-# src/chord_core.cpp named_key / modifier_kind. tools/test_recipe_vectors.py
+# src/chord_recipe.cpp named_key / modifier_kind. tools/test_recipe_vectors.py
 # checks these tables against that file.
 NAMED: tuple[tuple[str, str, int], ...] = (
     ("Backspace", "Backspace", 0),
@@ -251,9 +251,9 @@ class _Parser:
             if room < 2:
                 return False
             kind, code = named
-            if not self._put("P", kind, code, TAP_GAP) or not self._put("R", "Char", 0, TAP_GAP):
-                return False
-            return True
+            return self._put("P", kind, code, TAP_GAP) and self._put(
+                "R", "Char", 0, TAP_GAP
+            )
 
         if self._take_combo(token):
             return not self.failed
@@ -265,10 +265,7 @@ class _Parser:
         if any(not _plain(byte) for byte in token):
             self._add_skip(token, length, False)
             return True
-        for byte in token:
-            if not self._put("W", "Char", byte, TAP_GAP):
-                return False
-        return True
+        return all(self._put("W", "Char", byte, TAP_GAP) for byte in token)
 
     def parse(self, recipe: bytes) -> Parsed:
         index = 0

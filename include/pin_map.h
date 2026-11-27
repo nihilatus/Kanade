@@ -29,14 +29,10 @@ struct PinRow {
 // Active-low to GND. Chord order matches docs/pinout.md.
 // Left hand on DevKit J1, right hand on J3. ADC1 / default I2C (1,2,4-9) left free.
 static constexpr PinRow kPinMap[] = {
-    {PinFn::LL, 17},         {PinFn::LU, 18},
-    {PinFn::LR, 10},         {PinFn::LD, 11},
-    {PinFn::LT0, 12},        {PinFn::LT1, 13},
-    {PinFn::LT2, 14},        {PinFn::RL, 42},
-    {PinFn::RU, 41},         {PinFn::RR, 40},
-    {PinFn::RD, 39},         {PinFn::RT0, 38},
-    {PinFn::RT1, 48},        {PinFn::RT2, 47},
-    {PinFn::WifiEnable, 15}, {PinFn::OutputMode, 16},
+    {PinFn::LL, 17},         {PinFn::LU, 18},  {PinFn::LR, 10},         {PinFn::LD, 11},
+    {PinFn::LT0, 12},        {PinFn::LT1, 13}, {PinFn::LT2, 14},        {PinFn::RL, 42},
+    {PinFn::RU, 41},         {PinFn::RR, 40},  {PinFn::RD, 39},         {PinFn::RT0, 38},
+    {PinFn::RT1, 48},        {PinFn::RT2, 47}, {PinFn::WifiEnable, 15}, {PinFn::OutputMode, 16},
     {PinFn::FireTiming, 21},
 };
 
@@ -66,8 +62,9 @@ constexpr bool pin_gpios_differ(int index, int later) {
 }
 
 constexpr bool pin_gpios_unique(int index) {
-  return index >= kPinRowCount ? true
-                               : (pin_gpios_differ(index, index + 1) && pin_gpios_unique(index + 1));
+  return index >= kPinRowCount
+             ? true
+             : (pin_gpios_differ(index, index + 1) && pin_gpios_unique(index + 1));
 }
 
 static_assert(kPinRowCount == static_cast<int>(PinFn::Count), "one row per pin function");

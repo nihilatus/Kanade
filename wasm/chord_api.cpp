@@ -108,8 +108,8 @@ int chord_wasm_set_rules(uint32_t count) {
 
 // The page owns the same four fields the scan core applies. Defaults are
 // chord_timing_factory() until this is called.
-void chord_wasm_set_timing(uint32_t debounce_ms, uint32_t release_guard_ms, uint32_t repeat_delay_ms,
-                           uint32_t repeat_interval_ms) {
+void chord_wasm_set_timing(uint32_t debounce_ms, uint32_t release_guard_ms,
+                           uint32_t repeat_delay_ms, uint32_t repeat_interval_ms) {
   g_timing.debounce_ms = static_cast<uint16_t>(debounce_ms);
   g_timing.release_guard_ms = static_cast<uint16_t>(release_guard_ms);
   g_timing.repeat_delay_ms = static_cast<uint16_t>(repeat_delay_ms);
@@ -125,8 +125,8 @@ void chord_wasm_step(uint32_t mask, uint32_t now_ms) {
 
 void chord_wasm_set_mode(uint32_t mode, uint32_t now_ms) {
   const ChordFireMode next = mode == 1 ? ChordFireMode::FirstUp : ChordFireMode::ReleaseAll;
-  store_dispatch(chord_dispatch_set_mode(&g_engine, &g_repeat, next, now_ms, peak_auto_repeats,
-                                         g_timing));
+  store_dispatch(
+      chord_dispatch_set_mode(&g_engine, &g_repeat, next, now_ms, peak_auto_repeats, g_timing));
 }
 
 int chord_wasm_find(uint32_t mask) {
@@ -142,5 +142,4 @@ uint32_t chord_wasm_rules_ptr(void) {
 uint32_t chord_wasm_last_ptr(void) {
   return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(&g_last));
 }
-
 }

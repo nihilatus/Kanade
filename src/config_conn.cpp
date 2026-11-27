@@ -60,22 +60,34 @@ static const char kConfigPage[] PROGMEM =
 
 static const char *status_text(int code) {
   switch (code) {
-    case 200: return "OK";
-    case 204: return "No Content";
-    case 400: return "Bad Request";
-    case 401: return "Unauthorized";
-    case 403: return "Forbidden";
-    case 404: return "Not Found";
-    case 409: return "Conflict";
-    case 413: return "Payload Too Large";
-    case 431: return "Request Header Fields Too Large";
-    case 500: return "Internal Server Error";
-    case 503: return "Service Unavailable";
-    default: return "Error";
+    case 200:
+      return "OK";
+    case 204:
+      return "No Content";
+    case 400:
+      return "Bad Request";
+    case 401:
+      return "Unauthorized";
+    case 403:
+      return "Forbidden";
+    case 404:
+      return "Not Found";
+    case 409:
+      return "Conflict";
+    case 413:
+      return "Payload Too Large";
+    case 431:
+      return "Request Header Fields Too Large";
+    case 500:
+      return "Internal Server Error";
+    case 503:
+      return "Service Unavailable";
+    default:
+      return "Error";
   }
 }
 
-char *json_error(const char *msg) {
+char *config_json_error(const char *msg) {
   JsonDocument doc;
   doc["ok"] = false;
   doc["error"] = msg != nullptr ? msg : "失敗";
@@ -97,7 +109,8 @@ static void release_out() {
   g_out.body_len = 0;
 }
 
-void begin_send(int code, const char *type, const char *body, size_t len, char *owned, bool cors) {
+static void begin_send(int code, const char *type, const char *body, size_t len, char *owned,
+                       bool cors) {
   release_out();
   g_out.body = body != nullptr ? body : "";
   g_out.body_len = len;
@@ -127,8 +140,8 @@ void begin_send(int code, const char *type, const char *body, size_t len, char *
   g_io_ms = millis();
 }
 
-void begin_error(int code, const char *msg, bool cors) {
-  char *body = json_error(msg);
+static void begin_error(int code, const char *msg, bool cors) {
+  char *body = config_json_error(msg);
   if (body == nullptr) {
     begin_send(code, kJsonType, kFallbackJson, sizeof(kFallbackJson) - 1, nullptr, cors);
     return;
@@ -254,7 +267,8 @@ static void apply_decision(const HttpRequest &req, size_t end, size_t already,
     return;
   }
   if (decision.step == ConfigRouteStep::SendPage) {
-    begin_send(200, "text/html; charset=utf-8", kConfigPage, sizeof(kConfigPage) - 1, nullptr, false);
+    begin_send(200, "text/html; charset=utf-8", kConfigPage, sizeof(kConfigPage) - 1, nullptr,
+               false);
     return;
   }
   if (decision.step == ConfigRouteStep::SendFire) {
@@ -281,7 +295,8 @@ static void apply_decision(const HttpRequest &req, size_t end, size_t already,
     return;
   }
 
-  if (decision.step != ConfigRouteStep::ReadChords && decision.step != ConfigRouteStep::ReadTiming) {
+  if (decision.step != ConfigRouteStep::ReadChords &&
+      decision.step != ConfigRouteStep::ReadTiming) {
     begin_error(500, "失敗", decision.cors);
     return;
   }

@@ -27,8 +27,7 @@ static constexpr uint32_t kChordReleaseGuardMs = 10;
 // nested chord such as あ after か. This value keeps that bounce and still
 // splits a nested mask that arrives with the guard already elapsed.
 static constexpr uint32_t kChordBounceMs = 10;
-static_assert(kChordBounceMs > kChordDebounceMs,
-              "bounce window must cover a debounced return");
+static_assert(kChordBounceMs > kChordDebounceMs, "bounce window must cover a debounced return");
 static_assert(kChordBounceMs <= kChordReleaseGuardMs,
               "nested chords must split once the release guard has elapsed");
 // Gap after one HID report before the next report in a recipe may go out.
@@ -44,8 +43,7 @@ static constexpr uint8_t kChordGapNone = 0;
 static constexpr uint16_t kChordRepeatSettleMs = 50;
 static constexpr uint16_t kChordRepeatDelayMs = 400;
 static constexpr uint8_t kChordRepeatIntervalMs = 33;
-static_assert(kChordRepeatDelayMs > kChordRepeatSettleMs,
-              "repeat starts after the first tap");
+static_assert(kChordRepeatDelayMs > kChordRepeatSettleMs, "repeat starts after the first tap");
 static_assert(kChordRepeatIntervalMs > kChordTapGapMs * 2,
               "repeat gap must outlast one press and release");
 
@@ -128,8 +126,7 @@ static_assert(settings_origin_matches_ip(), "kConfigOrigin must be http:// plus 
 static constexpr uint32_t kInputArmTimeoutMs = 1000;
 
 static constexpr uint32_t kSwitchDebounceMs = 50;
-static_assert(kSwitchDebounceMs > kChordDebounceMs,
-              "switch debounce must outlast a key bounce");
+static_assert(kSwitchDebounceMs > kChordDebounceMs, "switch debounce must outlast a key bounce");
 // Bytes moved on one config_server_poll. A slow client must not delay
 // noticing the switch open, stop_ap / restart, or serial commands.
 static constexpr size_t kHttpSlice = 512;

@@ -156,16 +156,18 @@ static const LayoutComboRewrite *find_combo(const HostLayout *layout, uint8_t mo
 }
 
 // Modifier presses, one plain character, then release. 0 when this is not that shape.
-static size_t read_combo(const ChordEvent *in, size_t count, size_t index, uint8_t *mods, uint8_t *key,
-                         uint8_t *key_gap, uint8_t *release_gap) {
-  if (index >= count || modifier_bit(in[index].key) == 0 || in[index].op != ChordEvOp::Press) return 0;
+static size_t read_combo(const ChordEvent *in, size_t count, size_t index, uint8_t *mods,
+                         uint8_t *key, uint8_t *key_gap, uint8_t *release_gap) {
+  if (index >= count || modifier_bit(in[index].key) == 0 || in[index].op != ChordEvOp::Press)
+    return 0;
   size_t cursor = index;
   uint8_t bits = 0;
   while (cursor < count && in[cursor].op == ChordEvOp::Press && modifier_bit(in[cursor].key) != 0) {
     bits = static_cast<uint8_t>(bits | modifier_bit(in[cursor].key));
     ++cursor;
   }
-  if (cursor >= count || in[cursor].op != ChordEvOp::Press || in[cursor].key != ChordKeyKind::Char) return 0;
+  if (cursor >= count || in[cursor].op != ChordEvOp::Press || in[cursor].key != ChordKeyKind::Char)
+    return 0;
   *key = in[cursor].code;
   *key_gap = in[cursor].gap_after_ms;
   ++cursor;
@@ -176,16 +178,16 @@ static size_t read_combo(const ChordEvent *in, size_t count, size_t index, uint8
   return cursor - index;
 }
 
-static bool push_event(ChordEvent *out, size_t cap, size_t *n, ChordEvOp op, ChordKeyKind key, uint8_t code,
-                       uint8_t gap) {
+static bool push_event(ChordEvent *out, size_t cap, size_t *n, ChordEvOp op, ChordKeyKind key,
+                       uint8_t code, uint8_t gap) {
   if (*n >= cap) return false;
   out[*n] = ChordEvent{op, key, code, gap};
   *n += 1;
   return true;
 }
 
-static bool emit_combo(ChordEvent *out, size_t cap, size_t *n, uint8_t mods, uint8_t key, uint8_t key_gap,
-                       uint8_t release_gap) {
+static bool emit_combo(ChordEvent *out, size_t cap, size_t *n, uint8_t mods, uint8_t key,
+                       uint8_t key_gap, uint8_t release_gap) {
   struct Mod {
     uint8_t bit;
     ChordKeyKind key;
@@ -204,8 +206,8 @@ static bool emit_combo(ChordEvent *out, size_t cap, size_t *n, uint8_t mods, uin
   return push_event(out, cap, n, ChordEvOp::ReleaseAll, ChordKeyKind::Char, 0, release_gap);
 }
 
-bool layout_apply(const HostLayout *layout, const ChordEvent *in, size_t count, ChordEvent *out, size_t out_cap,
-                  size_t *out_count) {
+bool layout_apply(const HostLayout *layout, const ChordEvent *in, size_t count, ChordEvent *out,
+                  size_t out_cap, size_t *out_count) {
   if (layout == nullptr || out_count == nullptr) return false;
   if (count > 0 && (in == nullptr || out == nullptr)) return false;
   size_t written = 0;
@@ -219,7 +221,9 @@ bool layout_apply(const HostLayout *layout, const ChordEvent *in, size_t count, 
     if (consumed != 0) {
       const LayoutComboRewrite *rule = find_combo(layout, mods, key);
       if (rule != nullptr) {
-        if (!emit_combo(out, out_cap, &written, rule->mods_out, rule->key_out, key_gap, release_gap)) return false;
+        if (!emit_combo(out, out_cap, &written, rule->mods_out, rule->key_out, key_gap,
+                        release_gap))
+          return false;
         index += consumed;
         continue;
       }

@@ -131,17 +131,11 @@ void buttons_poll() {
   }
 }
 
-bool button_pressed(ButtonId id) {
-  return id < BTN_COUNT && stable_down[id];
-}
+bool button_pressed(ButtonId id) { return id < BTN_COUNT && stable_down[id]; }
 
-bool button_just_pressed(ButtonId id) {
-  return id < BTN_COUNT && edge_press[id];
-}
+bool button_just_pressed(ButtonId id) { return id < BTN_COUNT && edge_press[id]; }
 
-bool button_just_released(ButtonId id) {
-  return id < BTN_COUNT && edge_release[id];
-}
+bool button_just_released(ButtonId id) { return id < BTN_COUNT && edge_release[id]; }
 
 uint16_t buttons_mask() {
   uint16_t mask = 0;

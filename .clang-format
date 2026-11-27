@@ -1,0 +1,20 @@
+# Matches the existing hand-kept style. Run on *.cpp / *.h only; the *.inc
+# files are generated tables or an embedded HTML page.
+BasedOnStyle: Google
+ColumnLimit: 100
+IndentWidth: 2
+DerivePointerAlignment: false
+PointerAlignment: Right
+ReferenceAlignment: Right
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: All
+# Keeps "if (a) x(); else y();" on one line, which the code uses for short pairs.
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+# Prefer breaking a call's arguments over breaking right after "=".
+PenaltyBreakAssignment: 60
+PenaltyBreakBeforeFirstCallParameter: 100
+# Include order is deliberate (own header first, then groups). Do not reorder.
+SortIncludes: Never
+IncludeBlocks: Preserve

@@ -8,6 +8,7 @@ import io
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 import recipe
@@ -105,7 +106,8 @@ def write_firmware_include(rows: list[dict[str, str]]) -> None:
         optional = mask_of(row["keys_optional"])
         repeat = "true" if row["repeat"] == "allow" else "false"
         lines.append(
-            "    {.id = %s, .required = 0x%04Xu, .optional = 0x%04Xu, "
+            # %-format: an f-string would need every C brace doubled.
+            "    {.id = %s, .required = 0x%04Xu, .optional = 0x%04Xu, "  # noqa: UP031
             ".kana = %s, .output = %s, .repeat = %s, .user_edit = %s},"
             % (
                 row["id"],
@@ -204,16 +206,14 @@ def normalize_section(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def iter_human_rows():
+def iter_human_rows() -> Iterator[tuple[int, list[str]]]:
     """Yield (lineno, nine stripped cells) from the human CSV."""
     text = human_csv_text()
     reader = csv.DictReader(io.StringIO(text), restkey="_extra")
     if list(reader.fieldnames or []) != HUMAN_COLUMNS:
         found = reader.fieldnames
         raise HumanCsvError(
-            "Human CSV header must be "
-            + ",".join(HUMAN_COLUMNS)
-            + f", got {found!r}"
+            "Human CSV header must be " + ",".join(HUMAN_COLUMNS) + f", got {found!r}"
         )
     for lineno, row in enumerate(reader, start=2):
         extra = row.get("_extra")
@@ -291,24 +291,22 @@ def main() -> int:
         opt: set[str] = set()
         try:
             for field in (left_f, right_f, left_t, right_t):
-                r, o = parse_key_field(field)
-                req |= r
-                opt |= o
+                field_req, field_opt = parse_key_field(field)
+                req |= field_req
+                opt |= field_opt
             # Tokens chord_parse_recipe would add_skip still send the rest
             # of the recipe on device. Reject them before they ship.
             reason = recipe.recipe_build_error(output)
             if reason:
                 raise ValueError(reason)
             if repeat_cell not in ("allow", "no"):
-                raise ValueError(
-                    f"repeat must be allow or no, got {repeat_cell!r}"
-                )
+                raise ValueError(f"repeat must be allow or no, got {repeat_cell!r}")
             if user_edit_cell not in USER_EDIT_VALUES:
                 raise ValueError(
                     f"user_edit must be no or label_output, got {user_edit_cell!r}"
                 )
-        except ValueError as e:
-            parse_errors.append(f"line {lineno}: {e}")
+        except ValueError as exc:
+            parse_errors.append(f"line {lineno}: {exc}")
             continue
 
         # Optional must not also be required
@@ -329,21 +327,26 @@ def main() -> int:
 
     # Conflict report: identical (required, optional) with different outputs
     by_keys: dict[tuple[str, str], list[dict[str, str]]] = defaultdict(list)
-    for r in rows_out:
-        by_keys[(r["keys_required"], r["keys_optional"])].append(r)
+    for row_out in rows_out:
+        by_keys[(row_out["keys_required"], row_out["keys_optional"])].append(row_out)
 
     conflicts: list[str] = []
     soft_dups: list[str] = []
-    for (req, opt), group in sorted(by_keys.items(), key=lambda x: int(x[1][0]["id"])):
+    for (keys_req, keys_opt), group in sorted(
+        by_keys.items(), key=lambda x: int(x[1][0]["id"])
+    ):
         outputs = {g["output"] for g in group}
         if len(group) > 1 and len(outputs) > 1:
             conflicts.append(
-                f"CONFLICT keys_required={req!r} keys_optional={opt!r}: "
-                + "; ".join(f"id={g['id']} kana={g['kana']!r} output={g['output']!r}" for g in group)
+                f"CONFLICT keys_required={keys_req!r} keys_optional={keys_opt!r}: "
+                + "; ".join(
+                    f"id={g['id']} kana={g['kana']!r} output={g['output']!r}"
+                    for g in group
+                )
             )
         elif len(group) > 1:
             soft_dups.append(
-                f"DUP-SAME-OUTPUT keys_required={req!r} keys_optional={opt!r}: "
+                f"DUP-SAME-OUTPUT keys_required={keys_req!r} keys_optional={keys_opt!r}: "
                 + ", ".join(f"id={g['id']}" for g in group)
                 + f" output={group[0]['output']!r}"
             )
