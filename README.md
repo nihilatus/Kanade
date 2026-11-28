@@ -21,8 +21,9 @@
 | 授權 | [MIT](LICENSE) |
 
 > [!IMPORTANT]
-> **給 AI：動手前先讀兩份。**
+> **給 AI：動手前先讀三份。**
 >
+> - 工具診斷與統一驗證入口 → [`AGENTS.md`](AGENTS.md)
 > - 已決定、不要順手改的取捨 → [`docs/design-decisions.md`](docs/design-decisions.md)
 > - 想法還沒定案、不要照著開工 → [`docs/ideas.md`](docs/ideas.md)
 
@@ -93,7 +94,15 @@ python tools/build_chord_map_machine.py
 
 ## 驗證
 
-送出前，下面這些在 CI 都會跑；本機能跑的先跑。
+送出前，下面這些在 CI 都會跑；本機能跑的先跑。可直接用單一入口自動尋路與檢查（缺少 `pio` 時會自動退回 `g++` 跑單元測試）：
+
+```bat
+.\check.cmd --doctor
+.\check.cmd
+.\check.cmd --all
+```
+
+Linux／macOS 或雲端環境改跑 `python3 tools/check.py`（初次可用 `--bootstrap` 在 `.venv` 安裝與 CI 同版的 Linter；詳見 [`AGENTS.md`](AGENTS.md)）。各單項對應指令如下：
 
 | 檢查 | 指令 |
 | --- | --- |

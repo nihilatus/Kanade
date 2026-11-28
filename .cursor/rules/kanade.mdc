@@ -1,0 +1,15 @@
+---
+description: Kanade 專案規範、設計邊界與跨環境統一驗證入口
+alwaysApply: true
+---
+
+動手前請先對齊：
+- 協作與驗證總則：`AGENTS.md`
+- 已定案不可順手改的設計：`docs/design-decisions.md`
+- 未定案不可擅自開工的想法：`docs/ideas.md`
+
+驗證與工具使用規則：
+1. 不要自己拼湊或猜測工具路徑；一律使用根目錄的 `.\check.cmd`（Windows）或 `python3 tools/check.py`（Linux/macOS）。
+2. 不確定當前終端機能用哪些工具時，先跑 `.\check.cmd --doctor`。
+3. 缺少 Python Linter（`clang-format==23.1.5`、`ruff`、`mypy`）時，執行 `.\check.cmd --bootstrap` 建立專案 `.venv`。
+4. 修改 C++ / Python / CSV / WASM 後，收工前必須執行 `.\check.cmd`（動到 ESP32 硬體層時跑 `.\check.cmd --all`），並在回覆附上 `PASS` / `SKIP` 摘要。

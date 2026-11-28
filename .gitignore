@@ -1,4 +1,5 @@
 .pio
+.venv/
 # Editor state is per machine. PlatformIO regenerates what it needs.
 .vscode/
 # Local tool output, e.g. build_chord_wasm.py --output build/...
@@ -7,6 +8,8 @@ build/
 .gcc-flags.json
 *.pyc
 __pycache__/
+.mypy_cache/
+.ruff_cache/
 .DS_Store
 Thumbs.db
 *.bak

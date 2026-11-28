@@ -10,7 +10,18 @@ def main() -> None:
 
     # Align with .cursorignore: drop build cache, local git dumps, and binary wasm.
     # Keep data/chord_map.machine.csv — small and useful for chord work.
-    exclude_dirs = {".git", ".pio", ".vscode", "node_modules", "__pycache__", "build"}
+    exclude_dirs = {
+        ".cursor",
+        ".git",
+        ".mypy_cache",
+        ".pio",
+        ".ruff_cache",
+        ".venv",
+        ".vscode",
+        "__pycache__",
+        "build",
+        "node_modules",
+    }
     exclude_files = {"secrets.h"}
     exclude_paths = {
         "git_history.txt",

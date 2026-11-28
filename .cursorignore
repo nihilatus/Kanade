@@ -1,5 +1,8 @@
-# PlatformIO build/cache — already in .gitignore; keep explicit for Cursor
+# PlatformIO build/cache and local Python caches — already in .gitignore; keep explicit for Cursor
 .pio/
+.venv/
+.mypy_cache/
+.ruff_cache/
 
 # Local dump (path corrected from review); already in .gitignore
 tools/git_history.txt

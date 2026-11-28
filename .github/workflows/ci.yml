@@ -14,9 +14,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Pinned so a new clang-format release cannot fail CI on unchanged code.
+      # Pinned in tools/requirements-lint.txt so local .venv and CI match.
       - name: Install linters
-        run: pip install clang-format==23.1.5 ruff==0.17.6 mypy==2.4.1
+        run: pip install -r tools/requirements-lint.txt
 
       - name: C++ format
         run: clang-format --dry-run --Werror src/*.cpp src/*.h include/*.h test/*/*.cpp test/*/*.h wasm/*.cpp
