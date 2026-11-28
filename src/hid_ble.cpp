@@ -62,8 +62,8 @@ static bool notifications_on() {
   if (!g_ble.connected.load()) return false;
 #if defined(CONFIG_BLUEDROID_ENABLED)
   if (g_ble.input == nullptr) return false;
-  BLE2902 *cccd =
-      static_cast<BLE2902 *>(g_ble.input->getDescriptorByUUID(BLEUUID((uint16_t)0x2902)));
+  BLE2902 *cccd = static_cast<BLE2902 *>(
+      g_ble.input->getDescriptorByUUID(BLEUUID((uint16_t)0x2902)));
   return cccd != nullptr && cccd->getNotifications();
 #else
   return g_ble.subscribed.load();

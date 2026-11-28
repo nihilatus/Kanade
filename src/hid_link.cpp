@@ -132,8 +132,8 @@ static bool usb_slot_free(uint8_t usage) {
 
 static HidSend usb_place(uint8_t usage) {
   if (usage >= 0xE0 && usage < 0xE8) {
-    g_link.usb_report.modifiers =
-        static_cast<uint8_t>(g_link.usb_report.modifiers | (1u << (usage - 0xE0)));
+    g_link.usb_report.modifiers = static_cast<uint8_t>(g_link.usb_report.modifiers |
+                                                       (1u << (usage - 0xE0)));
   } else if (usage != 0 && usage < 0xA5) {
     bool found = false;
     for (uint8_t slot : g_link.usb_report.keys) {

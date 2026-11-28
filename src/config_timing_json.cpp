@@ -2,7 +2,19 @@
 
 #include <stdio.h>
 
+// ArduinoJson 7.4.3 leaves CollectionIterator::nextId_ unset on the default
+// iterator. That member is only read after done() is false. GCC 15 still
+// reports -Wmaybe-uninitialized for it when this file is built at -O1 with
+// ASan and UBSan, which fails native_asan under -Werror. The warning is
+// attached to the header, so the ignore has to cover the include.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 #include <ArduinoJson.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
 static bool fail_msg(char *err, size_t err_len, const char *msg) {
   if (err != nullptr && err_len > 0 && msg != nullptr) snprintf(err, err_len, "%s", msg);
