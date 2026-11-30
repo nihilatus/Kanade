@@ -445,8 +445,27 @@ def check_config_page() -> list[str]:
         errors.append("web/chord_keys.js KEYS must match include/chord_keys.inc")
     if "kana.maxLength = KANA_MAX" not in text:
         errors.append("config page kana maxLength must use KANA_MAX")
+    if f"const TOKEN_MAX = {limit};" not in text:
+        errors.append("config page TOKEN_MAX must match settings.h kChordTokenMax")
+    if f"const TOKEN_MAX = {limit};" not in shared:
+        errors.append(
+            "web/chord_keys.js TOKEN_MAX must match settings.h kChordTokenMax"
+        )
+    if f"const RECIPE_CAP = {RECIPE_CAP};" not in text:
+        errors.append("config page RECIPE_CAP must match settings.h kChordRecipeCap")
+    if f"const RECIPE_CAP = {RECIPE_CAP};" not in shared:
+        errors.append(
+            "web/chord_keys.js RECIPE_CAP must match settings.h kChordRecipeCap"
+        )
+    for required_sym in ("NAMED_KEYS", "MODIFIER_KEYS", "FACTORY_EDITABLE", "SECTIONS"):
+        if f"const {required_sym} = " not in text:
+            errors.append(f"config page missing generated {required_sym}")
+        if f"const {required_sym} = " not in shared:
+            errors.append(f"web/chord_keys.js missing generated {required_sym}")
     if "HANDS.forEach" not in text:
         errors.append("config page hands must come from HANDS, not a fixed split")
+    if "window.confirm(" in text:
+        errors.append("config page must use native <dialog> instead of window.confirm")
     for page in ("web/index.html", "web/hotspot-mock.html"):
         body = (root / page).read_text(encoding="utf-8")
         if 'src="chord_keys.js"' not in body:

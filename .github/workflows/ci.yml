@@ -84,6 +84,7 @@ jobs:
           python tools/build_chord_wasm.py --output "$RUNNER_TEMP/chord_core.wasm"
           cmp web/chord_core.wasm "$RUNNER_TEMP/chord_core.wasm"
           node tools/test_chord_wasm.mjs
+          node tools/test_config_page.mjs
 
       - name: Placeholder secrets
         run: cp include/secrets.h.example include/secrets.h

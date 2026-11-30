@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import sys
 from collections import defaultdict
@@ -126,6 +127,7 @@ def write_firmware_include(rows: list[dict[str, str]]) -> None:
 
 KEYS_INC = ROOT / "include" / "chord_keys.inc"
 KEYS_JS = ROOT / "web" / "chord_keys.js"
+MOCK_HTML = ROOT / "web" / "hotspot-mock.html"
 PAGE_INC = ROOT / "src" / "config_page.inc"
 KEYS_BEGIN = "/* @generated-keys */"
 KEYS_END = "/* @end-generated-keys */"
@@ -139,7 +141,18 @@ def kana_max_from_settings() -> int:
     return int(match.group(1))
 
 
-def keys_js_block() -> str:
+def section_ranges(rows: list[dict[str, str]]) -> list[list[int | str]]:
+    ranges: list[list[int | str]] = []
+    last: str | None = None
+    for row in rows:
+        cat = row["category"]
+        if cat != last:
+            ranges.append([int(row["id"]), cat])
+            last = cat
+    return ranges
+
+
+def keys_js_block(rows: list[dict[str, str]]) -> str:
     left = [name for name in KEY_ORDER if name.startswith("L")]
     right = [name for name in KEY_ORDER if name.startswith("R")]
     if left + right != KEY_ORDER:
@@ -147,14 +160,446 @@ def keys_js_block() -> str:
     keys = ", ".join(f'"{name}"' for name in KEY_ORDER)
     left_js = ", ".join(f'"{name}"' for name in left)
     right_js = ", ".join(f'"{name}"' for name in right)
+    named_js = json.dumps([name for name, _, _ in recipe.NAMED], ensure_ascii=False)
+    mods_js = json.dumps([name for name, _ in recipe.MODIFIERS], ensure_ascii=False)
+    editable = {
+        row["id"]: [row["kana"], row["output"]]
+        for row in rows
+        if row["user_edit"] == "label_output"
+    }
+    editable_js = json.dumps(editable, ensure_ascii=False)
+    sections_js = json.dumps(section_ranges(rows), ensure_ascii=False)
     return (
         f"const KEYS = [{keys}];\n"
         f"const KANA_MAX = {kana_max_from_settings()};\n"
+        f"const TOKEN_MAX = {recipe.TOKEN_LIMIT};\n"
+        f"const RECIPE_CAP = {recipe.RECIPE_CAP};\n"
         f'const HANDS = [["左", [{left_js}]], ["右", [{right_js}]]];\n'
+        f"const NAMED_KEYS = {named_js};\n"
+        f"const MODIFIER_KEYS = {mods_js};\n"
+        f"const FACTORY_EDITABLE = {editable_js};\n"
+        f"const SECTIONS = {sections_js};\n"
     )
 
 
-def write_key_order() -> None:
+MOCK_STYLE = """
+  .mock-bar {
+    background: #231d10;
+    border-block-end: 1px solid #5c4b23;
+    color: #f6e3b4;
+    font-size: 0.875rem;
+    padding: 0.5rem 0.875rem;
+  }
+  .mock-bar-inner {
+    max-width: 52rem;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 0.75rem;
+  }
+  .mock-badge {
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  .mock-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .mock-controls button {
+    font-size: 0.8125rem;
+    padding: 0.35rem 0.65rem;
+    min-block-size: 2rem;
+    border-radius: 6px;
+    border: 1px solid #756030;
+    background: #2e2615;
+    color: #f6e3b4;
+    cursor: pointer;
+  }
+  .mock-controls button[aria-pressed="true"] {
+    background: #594417;
+    border-color: #f0c36a;
+    color: #fff6df;
+  }
+"""
+
+MOCK_BAR_HTML = """<aside id="mock-bar" class="mock-bar" aria-label="離線模擬器控制列">
+  <div class="mock-bar-inner">
+    <span class="mock-badge">離線預覽模擬器（免接 ESP32 板 · 模擬 /api/*）</span>
+    <div class="mock-controls">
+      <button id="mock-fire-btn" type="button">模擬 GPIO21：全放再送</button>
+      <button id="mock-auth-btn" type="button" aria-pressed="false">模擬 401 Token：關</button>
+      <button id="mock-busy-btn" type="button" aria-pressed="false">模擬 503 忙碌：關</button>
+      <button id="mock-wipe-btn" type="button">清除模擬存檔</button>
+    </div>
+  </div>
+</aside>"""
+
+
+def _mock_script(rows: list[dict[str, str]]) -> str:
+    compact = [
+        [
+            int(row["id"]),
+            row["kana"],
+            row["output"],
+            row["keys_required"],
+            row["keys_optional"],
+            1 if row["repeat"] == "allow" else 0,
+            1 if row["user_edit"] == "label_output" else 0,
+        ]
+        for row in rows
+    ]
+    fallback_js = json.dumps(compact, ensure_ascii=False)
+    return f"""/* @hotspot-mock */
+(() => {{
+  const FALLBACK_ROWS = {fallback_js};
+  const MOCK_KEY = "kanadeHotspotMockV1";
+  const MOCK_TOKEN = "kanade-demo-token";
+  const DEFAULTS = {{
+    debounce_ms: 8,
+    release_guard_ms: 10,
+    repeat_delay_ms: 400,
+    repeat_interval_ms: 33
+  }};
+  const LIMITS = {{
+    debounce_max: 49,
+    release_max: 500,
+    bounce_margin_ms: 2,
+    repeat_delay_min: 51,
+    repeat_delay_max: 5000,
+    repeat_interval_min: 25,
+    repeat_interval_max: 255
+  }};
+
+  function loadState() {{
+    try {{
+      const parsed = JSON.parse(sessionStorage.getItem(MOCK_KEY) || "null");
+      if (parsed && typeof parsed === "object") return parsed;
+    }} catch (e) {{}}
+    return {{ fire: "release", auth: false, busy: false, chords: null, timing: null }};
+  }}
+
+  const state = loadState();
+  function saveState() {{
+    try {{ sessionStorage.setItem(MOCK_KEY, JSON.stringify(state)); }} catch (e) {{}}
+  }}
+
+  function splitKeys(spec) {{
+    return spec ? spec.split("+").filter(Boolean) : [];
+  }}
+
+  function expandCompact(list) {{
+    return list.map((item) => ({{
+      id: item[0],
+      kana: item[1],
+      output: item[2],
+      required: splitKeys(item[3]),
+      optional: splitKeys(item[4]),
+      repeat: item[5] === 1,
+      user_edit: item[6] === 1 ? "label_output" : "no"
+    }}));
+  }}
+
+  function parseCsv(text) {{
+    const out = [];
+    let row = [];
+    let cell = "";
+    let quoted = false;
+    const clean = text.replace(/^\\uFEFF/, "");
+    for (let i = 0; i < clean.length; i++) {{
+      const ch = clean[i];
+      if (quoted) {{
+        if (ch === '"') {{
+          if (clean[i + 1] === '"') {{ cell += '"'; i++; }}
+          else quoted = false;
+        }} else cell += ch;
+      }} else if (ch === '"') quoted = true;
+      else if (ch === ",") {{ row.push(cell); cell = ""; }}
+      else if (ch === "\\n") {{ row.push(cell); out.push(row); row = []; cell = ""; }}
+      else if (ch !== "\\r") cell += ch;
+    }}
+    if (cell.length || row.length) {{ row.push(cell); out.push(row); }}
+    return out;
+  }}
+
+  const realFetch = window.fetch.bind(window);
+  let factoryPromise = null;
+
+  function loadFactory() {{
+    if (!factoryPromise) {{
+      factoryPromise = (async () => {{
+        try {{
+          const res = await realFetch("../data/chord_map.machine.csv");
+          if (res.ok) {{
+            const table = parseCsv(await res.text());
+            const hdr = table[0] || [];
+            const idx = (name) => hdr.indexOf(name);
+            const parsed = [];
+            for (let i = 1; i < table.length; i++) {{
+              const c = table[i];
+              if (!c || c.every((v) => !v.trim())) continue;
+              parsed.push({{
+                id: Number(c[idx("id")]),
+                kana: c[idx("kana")] || "",
+                output: c[idx("output")] || "",
+                required: splitKeys(c[idx("keys_required")] || ""),
+                optional: splitKeys(c[idx("keys_optional")] || ""),
+                repeat: (c[idx("repeat")] || "") === "allow",
+                user_edit: (c[idx("user_edit")] || "") === "label_output" ? "label_output" : "no"
+              }});
+            }}
+            if (parsed.length > 0) return parsed;
+          }}
+        }} catch (e) {{}}
+        return expandCompact(FALLBACK_ROWS);
+      }})();
+    }}
+    return factoryPromise;
+  }}
+
+  function jsonRes(status, obj) {{
+    return new Response(JSON.stringify(obj), {{
+      status,
+      headers: {{ "Content-Type": "application/json; charset=utf-8" }}
+    }});
+  }}
+
+  function formatTiming(withOk) {{
+    const cur = state.timing || DEFAULTS;
+    const base = {{
+      debounce_ms: cur.debounce_ms,
+      release_guard_ms: cur.release_guard_ms,
+      repeat_delay_ms: cur.repeat_delay_ms,
+      repeat_interval_ms: cur.repeat_interval_ms,
+      defaults: DEFAULTS,
+      limits: LIMITS
+    }};
+    if (withOk) base.ok = true;
+    return base;
+  }}
+
+  window.fetch = async (input, init) => {{
+    const url = typeof input === "string" ? input : input.url;
+    if (!url.startsWith("/api/")) return realFetch(input, init);
+    const opts = init || {{}};
+    const method = (opts.method || "GET").toUpperCase();
+    const headers = opts.headers || {{}};
+    const token = headers["X-Api-Token"] || headers["x-api-token"] || "";
+
+    if (state.busy) return jsonRes(503, {{ ok: false, error: "設定服務還沒備好（模擬 503）" }});
+    if (state.auth && token !== MOCK_TOKEN) {{
+      return jsonRes(401, {{ ok: false, error: "請輸入 API token（模擬預設：" + MOCK_TOKEN + "）" }});
+    }}
+
+    const factory = await loadFactory();
+    if (url === "/api/fire") {{
+      if (method === "POST") return jsonRes(409, {{ ok: false, error: "送出模式由開關決定" }});
+      return jsonRes(200, {{ mode: state.fire === "first" ? "first" : "release" }});
+    }}
+    if (url === "/api/timing" && method === "GET") return jsonRes(200, formatTiming(false));
+    if (url === "/api/timing/reset" && method === "POST") {{
+      state.timing = null;
+      saveState();
+      return jsonRes(200, formatTiming(true));
+    }}
+    if (url === "/api/timing" && method === "POST") {{
+      let body = null;
+      try {{
+        body = JSON.parse(opts.body || "");
+      }} catch (e) {{
+        return jsonRes(400, {{ ok: false, error: "JSON 格式不對" }});
+      }}
+      const d = body.debounce_ms;
+      const r = body.release_guard_ms;
+      const dl = body.repeat_delay_ms;
+      const iv = body.repeat_interval_ms;
+      if (![d, r, dl, iv].every((v) => typeof v === "number" && Number.isInteger(v))) {{
+        return jsonRes(400, {{ ok: false, error: "時間參數必須是整數" }});
+      }}
+      if (d < 1 || d > LIMITS.debounce_max) {{
+        return jsonRes(400, {{ ok: false, error: "去彈跳必須是 1 到 " + LIMITS.debounce_max }});
+      }}
+      if (r > LIMITS.release_max) {{
+        return jsonRes(400, {{ ok: false, error: "放開保護不能超過 " + LIMITS.release_max }});
+      }}
+      const bounce = d + LIMITS.bounce_margin_ms;
+      if (r < bounce) {{
+        const msg = "放開保護至少要 " + bounce + "（去彈跳加 " + LIMITS.bounce_margin_ms + "）";
+        return jsonRes(400, {{ ok: false, error: msg }});
+      }}
+      if (dl < LIMITS.repeat_delay_min || dl > LIMITS.repeat_delay_max) {{
+        const msg =
+          "連發延遲必須大於 " +
+          (LIMITS.repeat_delay_min - 1) +
+          "，而且不超過 " +
+          LIMITS.repeat_delay_max;
+        return jsonRes(400, {{ ok: false, error: msg }});
+      }}
+      if (iv < LIMITS.repeat_interval_min || iv > LIMITS.repeat_interval_max) {{
+        const msg =
+          "連發間隔必須大於 " +
+          (LIMITS.repeat_interval_min - 1) +
+          "，而且不超過 " +
+          LIMITS.repeat_interval_max;
+        return jsonRes(400, {{ ok: false, error: msg }});
+      }}
+      state.timing = {{
+        debounce_ms: d,
+        release_guard_ms: r,
+        repeat_delay_ms: dl,
+        repeat_interval_ms: iv
+      }};
+      saveState();
+      return jsonRes(200, formatTiming(true));
+    }}
+    if (url === "/api/chords" && method === "GET") {{
+      const live = state.chords || factory;
+      return jsonRes(200, {{
+        source: state.chords ? "saved" : "factory",
+        count: live.length,
+        chords: structuredClone(live)
+      }});
+    }}
+    if (url === "/api/chords/reset" && method === "POST") {{
+      state.chords = null;
+      saveState();
+      return jsonRes(200, {{
+        source: "factory",
+        count: factory.length,
+        chords: structuredClone(factory)
+      }});
+    }}
+    if (url === "/api/chords" && method === "POST") {{
+      let doc = null;
+      try {{
+        doc = JSON.parse(opts.body || "");
+      }} catch (e) {{
+        return jsonRes(400, {{ ok: false, error: "JSON 格式不對" }});
+      }}
+      const arr = doc && Array.isArray(doc.chords) ? doc.chords : null;
+      if (!arr) return jsonRes(400, {{ ok: false, error: "缺少 chords" }});
+      if (arr.length !== factory.length) return jsonRes(400, {{ ok: false, error: "列數必須與出廠表相同" }});
+      const byId = new Map(factory.map((f) => [f.id, f]));
+      const next = [];
+      for (let i = 0; i < arr.length; i++) {{
+        const item = arr[i];
+        const base = byId.get(item.id);
+        if (!base) return jsonRes(400, {{ ok: false, error: "第 " + (i + 1) + " 列的 id 不在出廠表" }});
+        if (base.user_edit === "no" && (item.kana !== base.kana || item.output !== base.output)) {{
+          return jsonRes(400, {{ ok: false, error: "第 " + (i + 1) + " 列不可修改" }});
+        }}
+        next.push({{
+          id: base.id,
+          required: base.required.slice(),
+          optional: base.optional.slice(),
+          kana: String(item.kana || ""),
+          output: String(item.output || ""),
+          repeat: base.repeat,
+          user_edit: base.user_edit
+        }});
+      }}
+      state.chords = next;
+      saveState();
+      return jsonRes(200, {{ ok: true, source: "saved", count: next.length }});
+    }}
+    return jsonRes(404, {{ ok: false, error: "not found" }});
+  }};
+
+  window.addEventListener("DOMContentLoaded", () => {{
+    const fireBtn = document.getElementById("mock-fire-btn");
+    const authBtn = document.getElementById("mock-auth-btn");
+    const busyBtn = document.getElementById("mock-busy-btn");
+    const wipeBtn = document.getElementById("mock-wipe-btn");
+    function paintMock() {{
+      if (fireBtn) {{
+        const label = state.fire === "first" ? "首鍵放開就送" : "全放再送";
+        fireBtn.textContent = "模擬 GPIO21：" + label;
+      }}
+      if (authBtn) {{
+        authBtn.setAttribute("aria-pressed", state.auth ? "true" : "false");
+        authBtn.textContent = "模擬 401 Token：" + (state.auth ? "開（" + MOCK_TOKEN + "）" : "關");
+      }}
+      if (busyBtn) {{
+        busyBtn.setAttribute("aria-pressed", state.busy ? "true" : "false");
+        busyBtn.textContent = "模擬 503 忙碌：" + (state.busy ? "開" : "關");
+      }}
+    }}
+    paintMock();
+    fireBtn?.addEventListener("click", () => {{
+      state.fire = state.fire === "first" ? "release" : "first";
+      saveState();
+      paintMock();
+      document.getElementById("fire-refresh")?.click();
+    }});
+    authBtn?.addEventListener("click", () => {{
+      state.auth = !state.auth;
+      if (state.auth) {{
+        try {{ sessionStorage.removeItem("jisApiToken"); }} catch (e) {{}}
+      }}
+      saveState();
+      window.location.reload();
+    }});
+    busyBtn?.addEventListener("click", () => {{
+      state.busy = !state.busy;
+      saveState();
+      paintMock();
+    }});
+    wipeBtn?.addEventListener("click", () => {{
+      try {{
+        sessionStorage.removeItem(MOCK_KEY);
+        sessionStorage.removeItem("jisApiToken");
+      }} catch (e) {{}}
+      window.location.reload();
+    }});
+  }});
+}})();
+"""
+
+
+def write_hotspot_mock(html: str, rows: list[dict[str, str]]) -> None:
+    """Build web/hotspot-mock.html from src/config_page.inc so the two never drift."""
+    style_close = "</style>"
+    if style_close not in html:
+        raise SystemExit("config_page.inc is missing </style>")
+    html = html.replace(style_close, MOCK_STYLE + style_close, 1)
+
+    body_open = "<body>\n"
+    if body_open not in html:
+        raise SystemExit("config_page.inc is missing <body>")
+    html = html.replace(body_open, body_open + MOCK_BAR_HTML + "\n", 1)
+
+    script_marker = "<script>\n" + KEYS_BEGIN
+    end_idx = html.find(KEYS_END)
+    start_idx = html.find(script_marker)
+    if start_idx < 0 or end_idx < start_idx:
+        raise SystemExit("config_page.inc is missing <script> generated-keys block")
+    after = end_idx + len(KEYS_END)
+    if after < len(html) and html[after] == "\n":
+        after += 1
+    replacement = (
+        '<script src="chord_keys.js"></script>\n'
+        "<script>\n" + _mock_script(rows) + "</script>\n" + "<script>\n"
+    )
+    mock_doc = (
+        "<!-- Generated by tools/build_chord_map_machine.py from src/config_page.inc"
+        " — do not edit directly. -->\n" + html[:start_idx] + replacement + html[after:]
+    )
+    MOCK_HTML.write_text(mock_doc, encoding="utf-8", newline="\n")
+
+
+def extract_config_html(raw_inc: str) -> str:
+    prefix = 'R"HTML(\n'
+    suffix = '\n)HTML"'
+    trimmed = raw_inc.strip()
+    if not trimmed.startswith(prefix) or not trimmed.endswith(suffix):
+        raise SystemExit('config_page.inc must be wrapped in R"HTML(...)HTML"')
+    return trimmed[len(prefix) : -len(suffix)] + "\n"
+
+
+def write_key_order(rows: list[dict[str, str]]) -> None:
     """One author for the key names. PinFn, chord_core, and the pages include it."""
     lines = [
         "// Generated by tools/build_chord_map_machine.py — do not edit.",
@@ -162,7 +607,7 @@ def write_key_order() -> None:
     ]
     lines.extend(f"CHORD_KEY({name})" for name in KEY_ORDER)
     KEYS_INC.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    block = keys_js_block()
+    block = keys_js_block(rows)
     KEYS_JS.write_text(
         "// Generated by tools/build_chord_map_machine.py — do not edit.\n" + block,
         encoding="utf-8",
@@ -176,6 +621,7 @@ def write_key_order() -> None:
     end += len(KEYS_END)
     page = page[:start] + KEYS_BEGIN + "\n" + block + KEYS_END + page[end:]
     PAGE_INC.write_text(page, encoding="utf-8", newline="\n")
+    write_hotspot_mock(extract_config_html(page), rows)
 
 
 def sort_keys(keys: set[str]) -> list[str]:
@@ -388,11 +834,12 @@ def main() -> int:
         for d in soft_dups:
             f.write(f"  {d}\n")
 
-    write_key_order()
+    write_key_order(rows_out)
     print(f"Wrote {OUT} ({len(rows_out)} rows)")
     print(f"Wrote {INC}")
     print(f"Wrote {KEYS_INC}")
     print(f"Wrote {KEYS_JS}")
+    print(f"Wrote {MOCK_HTML}")
     print(f"Omitted empty: {omitted_empty}")
     print(f"Conflicts: {len(conflicts)}")
     print(f"Same-output dups: {len(soft_dups)}")

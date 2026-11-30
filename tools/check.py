@@ -36,6 +36,7 @@ CHORD_MAP_OUTPUTS = (
     ROOT / "include" / "chord_map.inc",
     ROOT / "include" / "chord_keys.inc",
     ROOT / "web" / "chord_keys.js",
+    ROOT / "web" / "hotspot-mock.html",
     ROOT / "src" / "config_page.inc",
 )
 
@@ -830,6 +831,21 @@ def check_wasm(
     return CheckResult("wasm", "SKIP", f"{wasm_note}；node：{node.note}")
 
 
+def check_config_page_js(
+    tools: dict[str, ToolInfo], env: dict[str, str]
+) -> CheckResult:
+    node = tools["node"]
+    if node.path is None:
+        return CheckResult("config-page-js", "SKIP", node.note)
+    code, out = _run_cmd(
+        [str(node.path), str(ROOT / "tools" / "test_config_page.mjs")], env
+    )
+    if code != 0:
+        return CheckResult("config-page-js", "FAIL", out)
+    last = out.splitlines()[-1] if out else "ok"
+    return CheckResult("config-page-js", "PASS", last)
+
+
 def check_firmware(tools: dict[str, ToolInfo], env: dict[str, str]) -> CheckResult:
     pio = tools["pio"]
     if pio.path is None:
@@ -910,6 +926,7 @@ def main() -> int:
         lambda: check_native_asan(tools, child_env),
         lambda: check_mozc(tools, child_env),
         lambda: check_wasm(tools, child_env, args.fix),
+        lambda: check_config_page_js(tools, child_env),
     ]
     if args.include_firmware:
         steps.append(lambda: check_firmware(tools, child_env))
